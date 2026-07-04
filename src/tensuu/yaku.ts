@@ -32,6 +32,28 @@ function isYakuhaiTile(tile: Tile, context: YakuContext): boolean {
   return false;
 }
 
+// 同一順子のペア数（一盃口=1、二盃口=2）
+function countIdenticalSequencePairs(combination: ComponentCombination): number {
+  const sequences = getMelds(combination).filter(m => m.type === ComponentType.SEQUENCE);
+  const counts = new Map<number, number>();
+  for (const seq of sequences) {
+    const key = seq.getTileValue().index;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  let pairs = 0;
+  for (const count of counts.values()) {
+    pairs += Math.floor(count / 2);
+  }
+  return pairs;
+}
+
+// 刻子・槓子を取得
+function getTripletsAndQuads(combination: ComponentCombination): Component[] {
+  return combination.components.filter(c =>
+    c.type === ComponentType.TRIPLET || c.type === ComponentType.QUAD
+  );
+}
+
 export interface YakuResult {
   readonly name: string;
   readonly hanValue: number;
@@ -62,7 +84,94 @@ export class RiichiYaku extends Yaku {
   public readonly isYakuman = false;
 
   public isApplicable(_combination: ComponentCombination, context: YakuContext): boolean {
-    return context.isRiichi;
+    // ダブルリーチ時はダブルリーチ(2翻)に置き換わる
+    return context.isRiichi && !context.winConditions.isDoubleRiichi;
+  }
+}
+
+export class DoubleRiichiYaku extends Yaku {
+  public readonly name = 'ダブルリーチ';
+  public readonly hanValue = 2;
+  public readonly isYakuman = false;
+
+  public isApplicable(_combination: ComponentCombination, context: YakuContext): boolean {
+    return context.isRiichi && !!context.winConditions.isDoubleRiichi;
+  }
+}
+
+export class IppatsuYaku extends Yaku {
+  public readonly name = '一発';
+  public readonly hanValue = 1;
+  public readonly isYakuman = false;
+
+  public isApplicable(_combination: ComponentCombination, context: YakuContext): boolean {
+    return context.isRiichi && !!context.winConditions.isIppatsu;
+  }
+}
+
+export class RinshanYaku extends Yaku {
+  public readonly name = '嶺上開花';
+  public readonly hanValue = 1;
+  public readonly isYakuman = false;
+
+  public isApplicable(_combination: ComponentCombination, context: YakuContext): boolean {
+    return context.isTsumo && !!context.winConditions.isRinshan;
+  }
+}
+
+export class ChankanYaku extends Yaku {
+  public readonly name = '槍槓';
+  public readonly hanValue = 1;
+  public readonly isYakuman = false;
+
+  public isApplicable(_combination: ComponentCombination, context: YakuContext): boolean {
+    return !context.isTsumo && !!context.winConditions.isChankan;
+  }
+}
+
+export class HaiteiYaku extends Yaku {
+  public readonly name = '海底摸月';
+  public readonly hanValue = 1;
+  public readonly isYakuman = false;
+
+  public isApplicable(_combination: ComponentCombination, context: YakuContext): boolean {
+    return context.isTsumo && !!context.winConditions.isHaitei;
+  }
+}
+
+export class HouteiYaku extends Yaku {
+  public readonly name = '河底撈魚';
+  public readonly hanValue = 1;
+  public readonly isYakuman = false;
+
+  public isApplicable(_combination: ComponentCombination, context: YakuContext): boolean {
+    return !context.isTsumo && !!context.winConditions.isHoutei;
+  }
+}
+
+export class TenhouYaku extends Yaku {
+  public readonly name = '天和';
+  public readonly hanValue = 13;
+  public readonly isYakuman = true;
+
+  public isApplicable(_combination: ComponentCombination, context: YakuContext): boolean {
+    // 親の配牌ツモ和了
+    return !!context.winConditions.isTenhou &&
+           context.isTsumo &&
+           context.gameContext.playerWind === 1;
+  }
+}
+
+export class ChiihouYaku extends Yaku {
+  public readonly name = '地和';
+  public readonly hanValue = 13;
+  public readonly isYakuman = true;
+
+  public isApplicable(_combination: ComponentCombination, context: YakuContext): boolean {
+    // 子の第1ツモ和了
+    return !!context.winConditions.isChiihou &&
+           context.isTsumo &&
+           context.gameContext.playerWind !== 1;
   }
 }
 
@@ -305,7 +414,224 @@ export class SanankoYaku extends Yaku {
   }
 }
 
+export class IipeikoYaku extends Yaku {
+  public readonly name = '一盃口';
+  public readonly hanValue = 1;
+  public readonly isYakuman = false;
+
+  public isApplicable(combination: ComponentCombination, context: YakuContext): boolean {
+    if (context.isOpenHand) return false;
+    // 同一順子のペアがちょうど1組（2組は二盃口）
+    return countIdenticalSequencePairs(combination) === 1;
+  }
+}
+
+export class RyanpeikouYaku extends Yaku {
+  public readonly name = '二盃口';
+  public readonly hanValue = 3;
+  public readonly isYakuman = false;
+
+  public isApplicable(combination: ComponentCombination, context: YakuContext): boolean {
+    if (context.isOpenHand) return false;
+    return countIdenticalSequencePairs(combination) === 2;
+  }
+}
+
+export class HonitsuYaku extends Yaku {
+  public readonly name = '混一色';
+  public readonly hanValue = 3;
+  public readonly isYakuman = false;
+
+  public isApplicable(combination: ComponentCombination, _context: YakuContext): boolean {
+    const allTiles = getAllTiles(combination);
+    const numberSuits = new Set(allTiles.filter(t => t.isNumber()).map(t => t.suit));
+    const hasHonor = allTiles.some(t => t.isHonor());
+    // 1種類の数牌 + 字牌あり（字牌なしなら清一色）
+    return numberSuits.size === 1 && hasHonor;
+  }
+
+  public getHanValue(_combination: ComponentCombination, context: YakuContext): number {
+    return context.isOpenHand ? 2 : 3;
+  }
+}
+
+export class ChinitsuYaku extends Yaku {
+  public readonly name = '清一色';
+  public readonly hanValue = 6;
+  public readonly isYakuman = false;
+
+  public isApplicable(combination: ComponentCombination, _context: YakuContext): boolean {
+    const allTiles = getAllTiles(combination);
+    const numberSuits = new Set(allTiles.filter(t => t.isNumber()).map(t => t.suit));
+    const hasHonor = allTiles.some(t => t.isHonor());
+    return numberSuits.size === 1 && !hasHonor;
+  }
+
+  public getHanValue(_combination: ComponentCombination, context: YakuContext): number {
+    return context.isOpenHand ? 5 : 6;
+  }
+}
+
+export class ChantaYaku extends Yaku {
+  public readonly name = '混全帯幺九';
+  public readonly hanValue = 2;
+  public readonly isYakuman = false;
+
+  public isApplicable(combination: ComponentCombination, _context: YakuContext): boolean {
+    // 順子を含む（順子なしの幺九のみは混老頭・対々和の領分）
+    const hasSequence = combination.components.some(c => c.type === ComponentType.SEQUENCE);
+    if (!hasSequence) return false;
+
+    // 全てのコンポーネントが幺九牌（1・9・字牌）を含む
+    if (!combination.components.every(c => c.tiles.some(t => t.isTerminal()))) {
+      return false;
+    }
+
+    // 字牌を含む（含まなければ純全帯幺九）
+    return getAllTiles(combination).some(t => t.isHonor());
+  }
+
+  public getHanValue(_combination: ComponentCombination, context: YakuContext): number {
+    return context.isOpenHand ? 1 : 2;
+  }
+}
+
+export class JunchanYaku extends Yaku {
+  public readonly name = '純全帯幺九';
+  public readonly hanValue = 3;
+  public readonly isYakuman = false;
+
+  public isApplicable(combination: ComponentCombination, _context: YakuContext): boolean {
+    const hasSequence = combination.components.some(c => c.type === ComponentType.SEQUENCE);
+    if (!hasSequence) return false;
+
+    // 字牌なし かつ 全てのコンポーネントが数牌の1・9を含む
+    const allTiles = getAllTiles(combination);
+    if (allTiles.some(t => t.isHonor())) return false;
+
+    return combination.components.every(c =>
+      c.tiles.some(t => t.isNumber() && (t.value === 1 || t.value === 9))
+    );
+  }
+
+  public getHanValue(_combination: ComponentCombination, context: YakuContext): number {
+    return context.isOpenHand ? 2 : 3;
+  }
+}
+
+export class ShousangenYaku extends Yaku {
+  public readonly name = '小三元';
+  public readonly hanValue = 2;
+  public readonly isYakuman = false;
+
+  public isApplicable(combination: ComponentCombination, _context: YakuContext): boolean {
+    // 三元牌の刻子2つ + 三元牌の雀頭（3つなら大三元）
+    const dragonMelds = getTripletsAndQuads(combination)
+      .filter(m => m.getTileValue().isDragon());
+    const pair = combination.components.find(c => c.type === ComponentType.PAIR);
+    return dragonMelds.length === 2 && !!pair && pair.getTileValue().isDragon();
+  }
+}
+
 // 役満
+export class TsuuiisouYaku extends Yaku {
+  public readonly name = '字一色';
+  public readonly hanValue = 13;
+  public readonly isYakuman = true;
+
+  public isApplicable(combination: ComponentCombination, _context: YakuContext): boolean {
+    // 全て字牌（七対子形も対象）
+    return getAllTiles(combination).every(t => t.isHonor());
+  }
+}
+
+export class ChinroutouYaku extends Yaku {
+  public readonly name = '清老頭';
+  public readonly hanValue = 13;
+  public readonly isYakuman = true;
+
+  public isApplicable(combination: ComponentCombination, _context: YakuContext): boolean {
+    // 全て数牌の1・9のみ
+    return getAllTiles(combination).every(t => t.isNumber() && (t.value === 1 || t.value === 9));
+  }
+}
+
+export class RyuuiisouYaku extends Yaku {
+  public readonly name = '緑一色';
+  public readonly hanValue = 13;
+  public readonly isYakuman = true;
+
+  public isApplicable(combination: ComponentCombination, _context: YakuContext): boolean {
+    // 全て緑色の牌（索子の23468・發）
+    return getAllTiles(combination).every(t =>
+      (t.suit === 'sou' && [2, 3, 4, 6, 8].includes(t.value)) ||
+      (t.isDragon() && t.value === 2)
+    );
+  }
+}
+
+export class ShousuushiiYaku extends Yaku {
+  public readonly name = '小四喜';
+  public readonly hanValue = 13;
+  public readonly isYakuman = true;
+
+  public isApplicable(combination: ComponentCombination, _context: YakuContext): boolean {
+    // 風牌の刻子3つ + 風牌の雀頭
+    const windMelds = getTripletsAndQuads(combination)
+      .filter(m => m.getTileValue().isWind());
+    const pair = combination.components.find(c => c.type === ComponentType.PAIR);
+    return windMelds.length === 3 && !!pair && pair.getTileValue().isWind();
+  }
+}
+
+export class DaisuushiiYaku extends Yaku {
+  public readonly name = '大四喜';
+  public readonly hanValue = 13;
+  public readonly isYakuman = true;
+
+  public isApplicable(combination: ComponentCombination, _context: YakuContext): boolean {
+    const windMelds = getTripletsAndQuads(combination)
+      .filter(m => m.getTileValue().isWind());
+    return windMelds.length === 4;
+  }
+}
+
+export class ChuurenPoutouYaku extends Yaku {
+  public readonly name = '九蓮宝燈';
+  public readonly hanValue = 13;
+  public readonly isYakuman = true;
+
+  public isApplicable(combination: ComponentCombination, context: YakuContext): boolean {
+    if (context.isOpenHand) return false;
+
+    const allTiles = getAllTiles(combination);
+    if (allTiles.length !== 14) return false;
+
+    // 清一色であること
+    const suits = new Set(allTiles.map(t => t.suit));
+    if (suits.size !== 1 || allTiles[0].isHonor()) return false;
+
+    // 1112345678999 + 任意の1枚
+    const counts = new Array(10).fill(0);
+    for (const tile of allTiles) {
+      counts[tile.value]++;
+    }
+    const required = [0, 3, 1, 1, 1, 1, 1, 1, 1, 3];
+    return counts.every((count, value) => count >= required[value]);
+  }
+}
+
+export class SuukantsuYaku extends Yaku {
+  public readonly name = '四槓子';
+  public readonly hanValue = 13;
+  public readonly isYakuman = true;
+
+  public isApplicable(combination: ComponentCombination, _context: YakuContext): boolean {
+    const quads = combination.components.filter(c => c.type === ComponentType.QUAD);
+    return quads.length === 4;
+  }
+}
+
 export class KokushimusouYaku extends Yaku {
   public readonly name = '国士無双';
   public readonly hanValue = 13;
@@ -366,10 +692,19 @@ export class YakuDetector {
   constructor() {
     this.yakuList = [
       new RiichiYaku(),
+      new DoubleRiichiYaku(),
+      new IppatsuYaku(),
+      new RinshanYaku(),
+      new ChankanYaku(),
+      new HaiteiYaku(),
+      new HouteiYaku(),
+      new TenhouYaku(),
+      new ChiihouYaku(),
       new TsumoYaku(),
       new PinfuYaku(),
       new TanyaoYaku(),
       new YakuhaiYaku(),
+      new IipeikoYaku(),
       new ChitoitsuYaku(),
       new IttsuYaku(),
       new ToitoiYaku(),
@@ -377,9 +712,22 @@ export class YakuDetector {
       new SanshokudoukouYaku(),
       new HonroutouYaku(),
       new SanankoYaku(),
+      new ChantaYaku(),
+      new ShousangenYaku(),
+      new JunchanYaku(),
+      new RyanpeikouYaku(),
+      new HonitsuYaku(),
+      new ChinitsuYaku(),
       new KokushimusouYaku(),
       new SuuankoYaku(),
       new DaisangenYaku(),
+      new TsuuiisouYaku(),
+      new ChinroutouYaku(),
+      new RyuuiisouYaku(),
+      new ShousuushiiYaku(),
+      new DaisuushiiYaku(),
+      new ChuurenPoutouYaku(),
+      new SuukantsuYaku(),
     ];
   }
 

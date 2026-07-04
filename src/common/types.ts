@@ -85,6 +85,18 @@ export interface GameContext {
   readonly hasRedDora: boolean;
 }
 
+// 状況役の成立条件（和了時の状況フラグ）
+export interface WinConditions {
+  isIppatsu?: boolean;      // 一発（リーチ後1巡以内の和了）
+  isDoubleRiichi?: boolean; // ダブルリーチ（第1打でのリーチ）
+  isRinshan?: boolean;      // 嶺上開花（カン後の嶺上牌でツモ和了）
+  isChankan?: boolean;      // 槍槓（加カンの牌でロン和了）
+  isHaitei?: boolean;       // 海底摸月（最後の牌でツモ和了）
+  isHoutei?: boolean;       // 河底撈魚（最後の捨て牌でロン和了）
+  isTenhou?: boolean;       // 天和（親の配牌和了）
+  isChiihou?: boolean;      // 地和（子の第1ツモ和了）
+}
+
 // 符計算コンテキスト
 export interface FuContext {
   gameContext: GameContext;
@@ -101,7 +113,8 @@ export interface YakuContext {
   isTsumo: boolean;
   isRiichi: boolean;
   isOpenHand: boolean;
-  waitType: WaitType | null;   // 和了時の待ちタイプ（平和・四暗刻単騎などの判定に使用）
+  waitType: WaitType | null;      // 和了時の待ちタイプ（平和・四暗刻単騎などの判定に使用）
+  winConditions: WinConditions;   // 状況役の成立条件
 }
 
 // ボーナス点数
@@ -116,6 +129,7 @@ export interface HandOptions {
   isTsumo: boolean;
   isRiichi?: boolean;
   gameContext: GameContext;
+  winConditions?: WinConditions;   // 状況役の成立条件（省略時は全てfalse）
 }
 
 // 手牌状態の種類

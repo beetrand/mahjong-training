@@ -4,7 +4,7 @@ import { Tile } from './tile';
 import { HandParser } from './hand-parser';
 import { TileCount } from './tile-count';
 import { Component } from './component';
-import type { HandOptions, GameContext } from './types';
+import type { HandOptions, GameContext, WinConditions } from './types';
 
 export class Hand {
   public tiles: Tile[];
@@ -12,6 +12,7 @@ export class Hand {
   public drawnTile: Tile | null;      // ツモ牌（和了時は和了牌、非和了時も意味を持つ）
   public isTsumo: boolean;            // draw/discardで更新される
   public readonly isRiichi: boolean;
+  public readonly winConditions: WinConditions;  // 状況役の成立条件
   public readonly gameContext: GameContext;
   
   // シャンテン計算用牌種別カウント（TileCountオブジェクト）
@@ -30,6 +31,7 @@ export class Hand {
     this.drawnTile = options.drawnTile ? Tile.fromString(options.drawnTile) : null;
     this.isTsumo = options.isTsumo;
     this.isRiichi = options.isRiichi || false;
+    this.winConditions = options.winConditions || {};
     this.gameContext = options.gameContext;
     
     // 牌種別カウントを事前計算

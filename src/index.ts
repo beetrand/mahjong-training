@@ -6,20 +6,38 @@ export type { ComponentCombination } from './common/component';
 export { ShantenCalculator } from './tensuu/shanten-calculator';
 export { EffectiveTilesCalculator } from './tensuu/effective-tiles-calculator';
 export { HandAnalyzer } from './tensuu/hand-analyzer';
-export { 
-  Yaku, 
+export {
+  Yaku,
   YakuDetector,
   RiichiYaku,
   TsumoYaku,
   PinfuYaku,
   TanyaoYaku,
   YakuhaiYaku,
+  IipeikoYaku,
   ChitoitsuYaku,
   IttsuYaku,
+  ToitoiYaku,
+  SanshokudoujunYaku,
+  SanshokudoukouYaku,
+  HonroutouYaku,
   SanankoYaku,
+  ChantaYaku,
+  ShousangenYaku,
+  JunchanYaku,
+  RyanpeikouYaku,
+  HonitsuYaku,
+  ChinitsuYaku,
   KokushimusouYaku,
   SuuankoYaku,
-  DaisangenYaku
+  DaisangenYaku,
+  TsuuiisouYaku,
+  ChinroutouYaku,
+  RyuuiisouYaku,
+  ShousuushiiYaku,
+  DaisuushiiYaku,
+  ChuurenPoutouYaku,
+  SuukantsuYaku
 } from './tensuu/yaku';
 export { 
   FuCalculator, 

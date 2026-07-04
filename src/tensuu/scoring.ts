@@ -74,6 +74,14 @@ export class FuCalculator {
       };
     }
 
+    // 喰い平和形: 副露ありロンで加符が一切ない場合は20符ではなく30符として扱う
+    if (context.isOpenHand && !context.isTsumo && meldsFu + pairFu + waitFu === 0) {
+      return {
+        totalFu: 30,
+        breakdown: { baseFu, meldsFu: 0, pairFu: 0, waitFu: 0, winningMethodFu: 10, concealedFu: 0 }
+      };
+    }
+
     const winningMethodFu = this.getWinningMethodFu(context);
     const concealedFu = this.getConcealedFu(context);
 
@@ -138,17 +146,19 @@ export class FuCalculator {
           return component.isConcealed ? 16 : 8;
         }
         
-      case 'pair':
-        if (tile.suit === 'wind') {
-          const windValue = tile.value as 1 | 2 | 3 | 4;
-          if (windValue === context.gameContext.roundWind || windValue === context.gameContext.playerWind) {
-            return 2;
-          }
-        }
+      case 'pair': {
         if (tile.suit === 'dragon') {
           return 2;
         }
+        if (tile.suit === 'wind') {
+          // 場風2符 + 自風2符（連風牌の雀頭は4符）
+          let fu = 0;
+          if (tile.value === context.gameContext.roundWind) fu += 2;
+          if (tile.value === context.gameContext.playerWind) fu += 2;
+          return fu;
+        }
         return 0;
+      }
         
       default:
         return 0;

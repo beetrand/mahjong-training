@@ -23,7 +23,8 @@ import type {
   HandState,
   YakuContext,
   FuContext,
-  WaitType
+  WaitType,
+  WinConditions
 } from '../common/types';
 
 /**
@@ -143,16 +144,20 @@ export class MahjongScorer {
     }
 
     const isDealer = hand.gameContext.playerWind === Wind.EAST;
-    const evaluated = this.evaluateCandidates(candidates, hand, isDealer);
+    const doraResults = this.buildDoraResults(hand);
+    const evaluated = this.evaluateCandidates(candidates, hand, isDealer, doraResults);
 
     if (evaluated.length === 0) {
       throw new Error('役がありません');
     }
 
-    // 最高点の候補を採用（同点なら符が高い方）
+    // 最高点の候補を採用（同点なら翻数が多い方、それも同じなら符が高い方）
     const best = evaluated.reduce((a, b) => {
       if (b.scoreResult.finalScore !== a.scoreResult.finalScore) {
         return b.scoreResult.finalScore > a.scoreResult.finalScore ? b : a;
+      }
+      if (b.totalHan !== a.totalHan) {
+        return b.totalHan > a.totalHan ? b : a;
       }
       return b.fuResult.totalFu > a.fuResult.totalFu ? b : a;
     });
@@ -175,9 +180,74 @@ export class MahjongScorer {
   }
 
   /**
+   * ドラ（表・裏・赤）の翻を計算してYakuResult形式で返す
+   * ドラは役ではないため、役が1つ以上ある場合にのみ加算される
+   */
+  private buildDoraResults(hand: Hand): YakuResult[] {
+    const allTiles = hand.getAllTiles();
+    const gameContext = hand.gameContext;
+    const results: YakuResult[] = [];
+
+    const omoteDora = this.countDora(allTiles, gameContext.doraIndicators);
+    if (omoteDora > 0) {
+      results.push({ name: 'ドラ', hanValue: omoteDora, isYakuman: false, isSuppressed: false });
+    }
+
+    // 裏ドラはリーチ時のみ
+    if (hand.isRiichi) {
+      const uraDora = this.countDora(allTiles, gameContext.uraDoraIndicators);
+      if (uraDora > 0) {
+        results.push({ name: '裏ドラ', hanValue: uraDora, isYakuman: false, isSuppressed: false });
+      }
+    }
+
+    // 赤ドラ
+    if (gameContext.hasRedDora) {
+      const akaDora = allTiles.filter(tile => tile.isRed).length;
+      if (akaDora > 0) {
+        results.push({ name: '赤ドラ', hanValue: akaDora, isYakuman: false, isSuppressed: false });
+      }
+    }
+
+    return results;
+  }
+
+  /**
+   * 表示牌リストからドラの枚数を数える
+   */
+  private countDora(tiles: Tile[], indicators: string[]): number {
+    let count = 0;
+    for (const indicatorStr of indicators) {
+      const doraIndex = this.getDoraIndexFromIndicator(Tile.fromString(indicatorStr));
+      count += tiles.filter(tile => tile.index === doraIndex).length;
+    }
+    return count;
+  }
+
+  /**
+   * 表示牌からドラ牌のインデックスを求める
+   * 数牌: 次の数字（9→1）、風牌: 東→南→西→北→東、三元牌: 白→發→中→白
+   */
+  private getDoraIndexFromIndicator(indicator: Tile): number {
+    if (indicator.suit === 'wind') {
+      return 27 + (indicator.value % 4);
+    }
+    if (indicator.suit === 'dragon') {
+      return 31 + (indicator.value % 3);
+    }
+    const suitBase = indicator.index - (indicator.value - 1);
+    return suitBase + (indicator.value % 9);
+  }
+
+  /**
    * 各候補の役・符・点数を評価（役なし候補は除外）
    */
-  private evaluateCandidates(candidates: WinningCandidate[], hand: Hand, isDealer: boolean): EvaluatedCandidate[] {
+  private evaluateCandidates(
+    candidates: WinningCandidate[],
+    hand: Hand,
+    isDealer: boolean,
+    doraResults: YakuResult[]
+  ): EvaluatedCandidate[] {
     const evaluated: EvaluatedCandidate[] = [];
 
     for (const candidate of candidates) {
@@ -187,13 +257,21 @@ export class MahjongScorer {
         isTsumo: hand.isTsumo,
         isRiichi: hand.isRiichi,
         isOpenHand: hand.isOpenHand(),
-        waitType: candidate.waitType
+        waitType: candidate.waitType,
+        winConditions: hand.winConditions
       };
 
-      const yakuResults = this.yakuDetector.detectYaku(candidate.combination, yakuContext);
-      const totalHan = this.yakuDetector.calculateTotalHan(yakuResults);
+      let yakuResults = this.yakuDetector.detectYaku(candidate.combination, yakuContext);
+      let totalHan = this.yakuDetector.calculateTotalHan(yakuResults);
       if (totalHan === 0) {
         continue;
+      }
+
+      // ドラを加算（役満時は加算しない）
+      const hasYakuman = yakuResults.some(y => y.isYakuman && !y.isSuppressed);
+      if (!hasYakuman && doraResults.length > 0) {
+        yakuResults = [...yakuResults, ...doraResults];
+        totalHan += doraResults.reduce((sum, d) => sum + d.hanValue, 0);
       }
 
       const fuContext: FuContext = {
@@ -404,13 +482,15 @@ export class MahjongScorer {
     options: {
       isRiichi?: boolean;
       bonuses?: BonusPoints;
+      winConditions?: WinConditions;
     } = {}
   ): ScoringResult {
     const hand = Hand.fromString(handStr, {
       drawnTile,
       isTsumo,
       gameContext,
-      isRiichi: options.isRiichi || false
+      isRiichi: options.isRiichi || false,
+      winConditions: options.winConditions
     });
 
     const expectedCount = hand.calculateExpectedTileCount();
