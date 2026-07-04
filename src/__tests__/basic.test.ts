@@ -90,12 +90,13 @@ describe('Tile クラス', () => {
   });
 
   test('z記法を含む手牌文字列の解析', () => {
-    // z記法のみ
+    // z記法のみ（123m=3枚 + 456p=3枚 + 789s=3枚 + 1122z=4枚 = 13枚）
     const tiles1 = HandParser.parseHandString('123m456p789s1122z');
-    expect(tiles1).toHaveLength(12);
-    expect(tiles1[9].toString()).toBe('1z'); // 1z
-    expect(tiles1[10].toString()).toBe('1z'); // 1z
-    expect(tiles1[11].toString()).toBe('2z'); // 2z
+    expect(tiles1).toHaveLength(13);
+    expect(tiles1[9].toString()).toBe('1z');
+    expect(tiles1[10].toString()).toBe('1z');
+    expect(tiles1[11].toString()).toBe('2z');
+    expect(tiles1[12].toString()).toBe('2z');
 
     // 全種類の字牌
     const tiles3 = HandParser.parseHandString('1234567z');
@@ -190,40 +191,50 @@ describe('MahjongScorer 基本機能', () => {
   });
 
   test('和了形の判定', () => {
-    const hand = Hand.fromString('123m456p789s1122z1m', {
+    // 123m + 456p + 123s + 789s + 11z の和了形（ツモ1z）
+    const hand = Hand.fromString('123m456p123789s11z', {
+      drawnTile: '1z',
+      isTsumo: true,
+      gameContext
+    });
+    expect(scorer.isWinningHand(hand)).toBe(true);
+
+    // 和了形でない手牌（3面子 + 2対子 + 浮き牌）
+    const notWinning = Hand.fromString('123m456p789s1122z1m', {
       drawnTile: '1m',
       isTsumo: true,
       gameContext
     });
-    const isWinning = scorer.isWinningHand(hand);
-    expect(isWinning).toBe(true);
+    expect(scorer.isWinningHand(notWinning)).toBe(false);
   });
 
-  test('基本的な点数計算', () => {
-    // ツモ平和のテスト（14枚）
+  test('基本的な点数計算（リーチ・平和・ツモ）', () => {
+    // 234m + 456p + 234s + 789s + 88s ツモ9s（両面待ち）
     const result = scorer.scoreHandFromString(
-      '123m456p789s1122z3m', // 14枚の手牌
-      '3m',
+      '234m456p23478988s',
+      '9s',
       true, // ツモ
       gameContext,
       { isRiichi: true }
     );
 
-    expect(result.getTotalHan()).toBeGreaterThan(0);
+    expect(result.getTotalHan()).toBe(3); // リーチ + ツモ + 平和
+    expect(result.getTotalFu()).toBe(20); // 平和ツモは20符
     expect(result.getFinalScore()).toBeGreaterThan(0);
     expect(result.getDisplayString()).toContain('翻');
   });
 
   test('役なしでエラー', () => {
+    // シャンポンロンで999sが明刻扱い、役牌・タンヤオ・平和いずれも不成立
     expect(() => {
       scorer.scoreHandFromString(
-        '123m456p789s1122z3m', // 14枚の手牌
-        '3m',
+        '234m456p678999s11z',
+        '9s',
         false, // ロン
         gameContext,
         { isRiichi: false } // リーチなし
       );
-    }).toThrow();
+    }).toThrow('役がありません');
   });
 });
 
@@ -236,26 +247,25 @@ describe('点数計算システム', () => {
     gameContext = createGameContext(1, 1);
   });
 
-  test('満貫の計算', () => {
-    // 5翻以上で満貫
+  test('供託・本場の支払い計算', () => {
     const result = scorer.scoreHandFromString(
-      '123m456p789s1122z3m', // 14枚の手牌
-      '3m',
+      '234m456p23478988s',
+      '9s',
       true,
       gameContext,
-      { 
+      {
         isRiichi: true,
         bonuses: { riichiSticks: 1, honbaSticks: 2 }
       }
     );
 
-    expect(result.paymentResult.bonusPayment).toBe(1600); // 1000 + 600
+    expect(result.paymentResult.bonusPayment).toBe(1600); // リーチ棒1000 + 本場600
   });
 
   test('支払い計算', () => {
     const result = scorer.scoreHandFromString(
-      '123m456p789s1122z3m', // 14枚の手牌
-      '3m',
+      '234m456p23478988s',
+      '9s',
       true,
       gameContext,
       { isRiichi: true }
@@ -263,5 +273,49 @@ describe('点数計算システム', () => {
 
     expect(result.paymentResult.totalPayment).toBeGreaterThan(0);
     expect(result.paymentResult.bonusPayment).toBe(0);
+  });
+
+  test('七対子の点数計算', () => {
+    const result = scorer.scoreHandFromString(
+      '1122m3344p5566s77z',
+      '7z',
+      true,
+      gameContext,
+      { isRiichi: true }
+    );
+
+    expect(result.getTotalHan()).toBe(4); // リーチ + ツモ + 七対子
+    expect(result.getTotalFu()).toBe(25); // 七対子は25符固定
+  });
+
+  test('国士無双の点数計算', () => {
+    const result = scorer.scoreHandFromString(
+      '19m19p19s12345677z',
+      '7z',
+      false, // ロン
+      gameContext,
+      {}
+    );
+
+    expect(result.yakuResults.some(y => y.name === '国士無双' && !y.isSuppressed)).toBe(true);
+    expect(result.scoreResult.limitHandType).toBe('yakuman');
+    expect(result.getFinalScore()).toBe(48000); // 親の役満
+  });
+
+  test('シャンポンロンは明刻扱い（四暗刻不成立）', () => {
+    const result = scorer.scoreHandFromString(
+      '111m222p333s44s555z',
+      '5z',
+      false, // ロン
+      gameContext,
+      {}
+    );
+
+    // 四暗刻にはならず、役牌・対々和・三暗刻の複合
+    const names = result.yakuResults.filter(y => !y.isSuppressed).map(y => y.name);
+    expect(names).not.toContain('四暗刻');
+    expect(names).toContain('対々和');
+    expect(names).toContain('三暗刻');
+    expect(names).toContain('役牌');
   });
 });

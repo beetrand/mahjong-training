@@ -86,10 +86,10 @@ export class HandAnalyzer {
     }
 
     const progress = this.analyzeHandProgress(hand);
-    
-    // テンパイかつ有効牌に自摸牌が含まれる
-    return progress.isTenpai && 
-           progress.effectiveTiles.some(tile => tile.equals(hand.drawnTile!));
+
+    // テンパイかつ有効牌に自摸牌が含まれる（赤5は通常5と同一視）
+    return progress.isTenpai &&
+           progress.effectiveTiles.some(tile => tile.equalsIgnoreRed(hand.drawnTile!));
   }
 
   /**
@@ -98,10 +98,10 @@ export class HandAnalyzer {
   public analyzeWinning(hand: Hand): WinningAnalysisResult {
     const progress = this.analyzeHandProgress(hand);
     
-    // 和了判定（progressを再利用）
-    const isWinning = hand.drawnTile && 
-                      progress.isTenpai && 
-                      progress.effectiveTiles.some(tile => tile.equals(hand.drawnTile!));
+    // 和了判定（progressを再利用、赤5は通常5と同一視）
+    const isWinning = hand.drawnTile &&
+                      progress.isTenpai &&
+                      progress.effectiveTiles.some(tile => tile.equalsIgnoreRed(hand.drawnTile!));
     
     if (!isWinning) {
       return {
@@ -168,8 +168,8 @@ export class HandAnalyzer {
     // 各面子構成について、和了牌に関連するものだけを抽出
     for (const compositionInfo of progress.tenpaiEffectiveTiles.compositionsWithEffectiveTiles) {
       for (const componentInfo of compositionInfo.componentsWithEffectiveTiles) {
-        // この待ちコンポーネントが和了牌を含むかチェック
-        if (componentInfo.effectiveTiles.some(tile => tile.equals(winningTile))) {
+        // この待ちコンポーネントが和了牌を含むかチェック（赤5は通常5と同一視）
+        if (componentInfo.effectiveTiles.some(tile => tile.equalsIgnoreRed(winningTile))) {
           // 和了時の面子構成を作成（簡略化版）
           const winningComposition: WinningComposition = {
             handType: progress.handType,

@@ -1,111 +1,386 @@
 // 麻雀点数計算統合クラス
+// 和了判定・手牌分析はHandAnalyzerに委譲し、
+// 和了時の面子分解を役判定(YakuDetector)・符計算(FuCalculator)・
+// 点数計算(ScoreCalculator)・支払い計算(PaymentCalculator)へ接続する
 
 import { Hand } from '../common/hand';
-import { HandParser } from '../common/hand-parser';
-import { Component } from '../common/component';
-import { ScoringResult } from './scoring';
+import { Tile } from '../common/tile';
+import { Component, ComponentType } from '../common/component';
+import type { ComponentCombination } from '../common/component';
+import { ScoringResult, FuCalculator, ScoreCalculator, PaymentCalculator } from './scoring';
+import type { FuResult, ScoreResult } from './scoring';
+import { YakuDetector } from './yaku';
+import type { YakuResult } from './yaku';
+import { HandAnalyzer } from './hand-analyzer';
+import type { WinningAnalysisResult } from './hand-analyzer';
 import { ShantenCalculator } from './shanten-calculator';
 import type { ShantenAnalysisResult } from './shanten-calculator';
-import type { GameContext, BonusPoints, HandAnalysisResult, HandState } from '../common/types';
+import { Wind } from '../common/types';
+import type {
+  GameContext,
+  BonusPoints,
+  HandAnalysisResult,
+  HandState,
+  YakuContext,
+  FuContext,
+  WaitType
+} from '../common/types';
+
+/**
+ * 和了形の候補（完成した面子分解＋待ちタイプ）
+ */
+interface WinningCandidate {
+  combination: ComponentCombination;
+  waitType: WaitType | null;
+}
+
+/**
+ * 評価済み候補（役・符・点数まで計算済み）
+ */
+interface EvaluatedCandidate {
+  candidate: WinningCandidate;
+  yakuResults: YakuResult[];
+  totalHan: number;
+  fuResult: FuResult;
+  scoreResult: ScoreResult;
+}
 
 export class MahjongScorer {
-  private shantenCalculator: ShantenCalculator;
-
-  constructor() {
-    this.shantenCalculator = new ShantenCalculator();
-  }
-
-  public scoreHand(_hand: Hand, _bonuses: BonusPoints = { riichiSticks: 0, honbaSticks: 0 }): ScoringResult {
-    throw new Error('MentsuCombination-based scoring is not implemented. Use ShantenCalculator for analysis only.');
-  }
-
+  private shantenCalculator = new ShantenCalculator();
+  private handAnalyzer = new HandAnalyzer();
+  private yakuDetector = new YakuDetector();
+  private fuCalculator = new FuCalculator();
+  private scoreCalculator = new ScoreCalculator();
+  private paymentCalculator = new PaymentCalculator();
 
   /**
-   * 手牌オブジェクトのシャンテン数を計算（副露対応）
+   * 手牌のシャンテン数を計算（副露対応）
    */
   public calculateShanten(hand: Hand): ShantenAnalysisResult {
     return this.shantenCalculator.calculateShanten(hand);
   }
 
   /**
-   * 手牌オブジェクトが和了形かチェック（副露対応）
-   * @param excludeTsumoTile ツモ牌を除外して判定するか（デフォルト: true）
+   * 手牌が和了形かチェック
+   * ツモ牌を除いた13枚がテンパイし、待ち牌にツモ牌が含まれることで判定
    */
-  public isWinningHand(hand: Hand, excludeTsumoTile: boolean = true): boolean {
-    const shantenResult = this.shantenCalculator.calculateShanten(hand, excludeTsumoTile);
-    return shantenResult.shanten === -1;
+  public isWinningHand(hand: Hand): boolean {
+    return this.handAnalyzer.isWinning(hand);
   }
 
   /**
-   * 手牌オブジェクトの状態を分析（副露対応）
-   * 副露を適切に考慮したシャンテン計算
-   * @param excludeTsumoTile ツモ牌を除外して分析するか（デフォルト: true）
+   * 手牌の状態を分析（和了・テンパイ・未完成と有効牌）
    */
-  public analyzeHandState(hand: Hand, excludeTsumoTile: boolean = true): HandAnalysisResult {
-    const shantenResult = this.shantenCalculator.calculateShanten(hand, excludeTsumoTile);
-    const shanten = shantenResult.shanten;
-    
-    // 手牌状態の判定（統一されたロジック）
+  public analyzeHandState(hand: Hand): HandAnalysisResult {
+    const progress = this.handAnalyzer.analyzeHandProgress(hand);
+    const isWinning = this.handAnalyzer.isWinning(hand);
+
     let handState: HandState;
     let message: string;
-    
-    if (shanten === -1) {
+    let shanten: number;
+
+    if (isWinning) {
       handState = 'winning';
       message = '上がり';
-    } else if (shanten === 0) {
+      shanten = -1;
+    } else if (progress.isTenpai) {
       handState = 'tenpai';
       message = 'テンパイ';
+      shanten = 0;
     } else {
       handState = 'incomplete';
-      message = `${shanten}シャンテン`;
+      message = `${progress.shanten}シャンテン`;
+      shanten = progress.shanten;
     }
 
-    // 有効牌を別途計算
-    // 有効牌計算は循環参照を避けるため、別途EffectiveTilesCalculatorを使用
-    const usefulTiles: string[] = []; // TODO: 必要に応じてEffectiveTilesCalculatorを使用
-    
-    // 有効牌の残り枚数を計算
-    const usefulTileCount = 0; // TODO: 有効牌計算後に実装
+    const usefulTiles = isWinning ? [] : progress.effectiveTiles.map(tile => tile.toString());
+    const usefulTileCount = isWinning ? 0 : this.countRemainingTiles(progress.effectiveTiles, hand);
 
     return {
       handState,
       shanten,
-      bestHandType: shantenResult.handType,
+      bestHandType: progress.handType,
       usefulTiles,
       usefulTileCount,
       message
     };
   }
 
-
-  /*
-   * 手牌オブジェクトから有効牌の残り枚数を計算
-   * TODO: EffectiveTilesCalculator統合後に再実装
+  /**
+   * 有効牌の残り枚数を計算（自分から見えている牌を差し引く）
    */
-  /*
-  private calculateRemainingTileCountFromHand(usefulTiles: Tile[], hand: Hand): number {
+  private countRemainingTiles(usefulTiles: Tile[], hand: Hand): number {
+    const allTiles = hand.getAllTiles();
     let remainingCount = 0;
-    const allTiles = hand.getAllTiles(); // 副露牌も含む全牌
-    
-    // 各有効牌について、残り枚数を計算
+
     for (const usefulTile of usefulTiles) {
-      const usedCount = allTiles.filter(tile => tile.equals(usefulTile)).length;
-      const maxCount = 4; // 各牌種は最大4枚
-      const remaining = maxCount - usedCount;
-      remainingCount += Math.max(0, remaining);
+      const usedCount = allTiles.filter(tile => tile.equalsIgnoreRed(usefulTile)).length;
+      remainingCount += Math.max(0, 4 - usedCount);
     }
-    
+
     return remainingCount;
   }
-  */
 
+  /**
+   * 和了手牌の点数を計算
+   * 複数の面子分解がある場合は最高点の分解を採用する
+   */
+  public scoreHand(hand: Hand, bonuses: BonusPoints = { riichiSticks: 0, honbaSticks: 0 }): ScoringResult {
+    if (!hand.drawnTile) {
+      throw new Error('和了牌（drawnTile）が指定されていません');
+    }
 
+    const winningAnalysis = this.handAnalyzer.analyzeWinning(hand);
+    if (!winningAnalysis.isWinning) {
+      const progress = winningAnalysis.handProgress;
+      const stateMsg = progress.isTenpai ? 'テンパイ' : `${progress.shanten}シャンテン`;
+      throw new Error(`和了形ではありません（${stateMsg}）`);
+    }
+
+    const candidates = this.buildWinningCandidates(hand, winningAnalysis);
+    if (candidates.length === 0) {
+      throw new Error('和了形の面子分解に失敗しました');
+    }
+
+    const isDealer = hand.gameContext.playerWind === Wind.EAST;
+    const evaluated = this.evaluateCandidates(candidates, hand, isDealer);
+
+    if (evaluated.length === 0) {
+      throw new Error('役がありません');
+    }
+
+    // 最高点の候補を採用（同点なら符が高い方）
+    const best = evaluated.reduce((a, b) => {
+      if (b.scoreResult.finalScore !== a.scoreResult.finalScore) {
+        return b.scoreResult.finalScore > a.scoreResult.finalScore ? b : a;
+      }
+      return b.fuResult.totalFu > a.fuResult.totalFu ? b : a;
+    });
+
+    const paymentResult = this.paymentCalculator.calculatePayments(
+      best.scoreResult,
+      hand.isTsumo,
+      isDealer,
+      bonuses
+    );
+
+    return new ScoringResult(
+      candidates.map(c => c.combination),
+      best.candidate.combination,
+      best.yakuResults,
+      best.fuResult,
+      best.scoreResult,
+      paymentResult
+    );
+  }
+
+  /**
+   * 各候補の役・符・点数を評価（役なし候補は除外）
+   */
+  private evaluateCandidates(candidates: WinningCandidate[], hand: Hand, isDealer: boolean): EvaluatedCandidate[] {
+    const evaluated: EvaluatedCandidate[] = [];
+
+    for (const candidate of candidates) {
+      const yakuContext: YakuContext = {
+        gameContext: hand.gameContext,
+        winningTile: hand.drawnTile!.toString(),
+        isTsumo: hand.isTsumo,
+        isRiichi: hand.isRiichi,
+        isOpenHand: hand.isOpenHand(),
+        waitType: candidate.waitType
+      };
+
+      const yakuResults = this.yakuDetector.detectYaku(candidate.combination, yakuContext);
+      const totalHan = this.yakuDetector.calculateTotalHan(yakuResults);
+      if (totalHan === 0) {
+        continue;
+      }
+
+      const fuContext: FuContext = {
+        gameContext: hand.gameContext,
+        winningTile: hand.drawnTile!.toString(),
+        isTsumo: hand.isTsumo,
+        isOpenHand: hand.isOpenHand(),
+        waitType: candidate.waitType
+      };
+
+      const fuResult = this.fuCalculator.calculateFu(candidate.combination, fuContext);
+      const scoreResult = this.scoreCalculator.calculateScore(totalHan, fuResult.totalFu, isDealer);
+
+      evaluated.push({ candidate, yakuResults, totalHan, fuResult, scoreResult });
+    }
+
+    return evaluated;
+  }
+
+  /**
+   * 和了形の候補（面子分解）を全て構築
+   * 通常手のテンパイ分解＋和了牌のマージに加え、七対子形・国士形も候補に含める
+   */
+  private buildWinningCandidates(hand: Hand, winningAnalysis: WinningAnalysisResult): WinningCandidate[] {
+    const winningTile = hand.drawnTile!;
+    const candidates: WinningCandidate[] = [];
+
+    // 通常手: テンパイ分解の待ちコンポーネントに和了牌をマージ
+    if (winningAnalysis.winningInfo) {
+      for (const entry of winningAnalysis.winningInfo.compositionsWithWaitTypes) {
+        const combination = this.completeComposition(
+          entry.composition.components,
+          entry.composition.winningTilePosition.componentIndex,
+          winningTile,
+          hand
+        );
+        if (combination) {
+          candidates.push({
+            combination,
+            waitType: (entry.waitType || null) as WaitType | null
+          });
+        }
+      }
+    }
+
+    // 七対子形（門前のみ）
+    const chitoitsuCombination = this.buildChitoitsuCombination(hand);
+    if (chitoitsuCombination) {
+      candidates.push({ combination: chitoitsuCombination, waitType: 'tanki' });
+    }
+
+    // 国士無双形（門前のみ）
+    const kokushiCombination = this.buildKokushiCombination(hand);
+    if (kokushiCombination) {
+      candidates.push({ combination: kokushiCombination, waitType: 'tanki' });
+    }
+
+    return candidates;
+  }
+
+  /**
+   * テンパイ分解の待ちコンポーネントに和了牌をマージして完成形を作る
+   */
+  private completeComposition(
+    components: Component[],
+    waitComponentIndex: number,
+    winningTile: Tile,
+    hand: Hand
+  ): ComponentCombination | null {
+    const waitComponent = components[waitComponentIndex];
+    if (!waitComponent) {
+      return null;
+    }
+
+    const completedComponent = this.completeComponent(waitComponent, winningTile, hand.isTsumo);
+    if (!completedComponent) {
+      return null;
+    }
+
+    const completedComponents = components.map((component, index) =>
+      index === waitComponentIndex ? completedComponent : component
+    );
+
+    return {
+      components: [...completedComponents, ...hand.openMelds],
+      winningTile
+    };
+  }
+
+  /**
+   * 待ちコンポーネント＋和了牌 → 完成コンポーネント
+   */
+  private completeComponent(component: Component, winningTile: Tile, isTsumo: boolean): Component | null {
+    switch (component.type) {
+      case ComponentType.TAATSU:
+        // 搭子 + 和了牌 = 順子
+        return new Component([...component.tiles, winningTile], ComponentType.SEQUENCE, true);
+
+      case ComponentType.PAIR:
+        // 対子 + 和了牌 = 刻子（シャンポンロンは明刻扱い）
+        return new Component([...component.tiles, winningTile], ComponentType.TRIPLET, isTsumo);
+
+      case ComponentType.ISOLATED:
+        // 孤立牌 + 和了牌 = 雀頭（単騎待ち）
+        return new Component([component.tiles[0], winningTile], ComponentType.PAIR, true);
+
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * 七対子形の分解を構築（該当しない場合はnull）
+   */
+  private buildChitoitsuCombination(hand: Hand): ComponentCombination | null {
+    if (hand.hasMelds()) {
+      return null;
+    }
+
+    const tiles = hand.getConcealedTiles();
+    if (tiles.length !== 14) {
+      return null;
+    }
+
+    const groups = this.groupTilesByKind(tiles);
+    if (groups.size !== 7 || [...groups.values()].some(group => group.length !== 2)) {
+      return null;
+    }
+
+    const pairs = [...groups.values()].map(group =>
+      new Component(group, ComponentType.PAIR, true)
+    );
+
+    return { components: pairs, winningTile: hand.drawnTile };
+  }
+
+  /**
+   * 国士無双形の分解を構築（該当しない場合はnull）
+   * 雀頭1つ＋孤立牌12枚として表現する
+   */
+  private buildKokushiCombination(hand: Hand): ComponentCombination | null {
+    if (hand.hasMelds()) {
+      return null;
+    }
+
+    const tiles = hand.getConcealedTiles();
+    if (tiles.length !== 14 || !tiles.every(tile => tile.isTerminal())) {
+      return null;
+    }
+
+    const groups = this.groupTilesByKind(tiles);
+    if (groups.size !== 13) {
+      return null;
+    }
+
+    const components: Component[] = [];
+    for (const group of groups.values()) {
+      if (group.length === 2) {
+        components.push(new Component(group, ComponentType.PAIR, true));
+      } else if (group.length === 1) {
+        components.push(new Component(group, ComponentType.ISOLATED, true));
+      } else {
+        return null;
+      }
+    }
+
+    return { components, winningTile: hand.drawnTile };
+  }
+
+  /**
+   * 牌を種類（index）ごとにグループ化
+   */
+  private groupTilesByKind(tiles: Tile[]): Map<number, Tile[]> {
+    const groups = new Map<number, Tile[]>();
+    for (const tile of tiles) {
+      const group = groups.get(tile.index);
+      if (group) {
+        group.push(tile);
+      } else {
+        groups.set(tile.index, [tile]);
+      }
+    }
+    return groups;
+  }
 
   /**
    * 文字列から手牌の状態を分析
-   * @param tilesStr 手牌文字列
-   * @param drawnTile ツモ牌（和了時は和了牌、非和了時も意味を持つ）
-   * @returns 手牌分析結果
    */
   public analyzeHandStateFromString(tilesStr: string, drawnTile: string, gameContext: GameContext): HandAnalysisResult {
     const hand = Hand.fromString(tilesStr, {
@@ -117,148 +392,11 @@ export class MahjongScorer {
   }
 
   /**
-   * 手牌を包括的に評価（シャンテン数に応じて適切な情報を返す）
-   * @param tilesStr 手牌文字列
-   * @param winningTile 自摸牌または和了牌（任意）
-   * @param gameContext ゲーム状況
-   * @param options 追加オプション
-   * @returns 評価結果（状態に応じて異なる情報）
+   * 文字列から点数計算（副露表記対応）
+   * 例: scoreHandFromString("123m456p789s1122z3m", "3m", true, gameContext)
+   *     scoreHandFromString("123m456p11z22z [777p+] ", "1z", false, gameContext)
    */
-  public evaluateHand(
-    tilesStr: string,
-    drawnTile?: string,
-    gameContext?: GameContext,
-    options: {
-      isTsumo?: boolean;
-      isRiichi?: boolean;
-      openMelds?: Component[];
-      bonuses?: BonusPoints;
-    } = {}
-  ): {
-    analysis: HandAnalysisResult;
-    scoring?: ScoringResult;
-    recommendations: string[];
-  } {
-    if (!drawnTile || !gameContext) {
-      throw new Error('drawnTile and gameContext are required');
-    }
-    
-    const hand = Hand.fromString(tilesStr, {
-      drawnTile,
-      isTsumo: options.isTsumo || false,
-      gameContext,
-      isRiichi: options.isRiichi
-    });
-    const analysis = this.analyzeHandState(hand);
-    
-    let scoring: ScoringResult | undefined;
-    const recommendations: string[] = [];
-
-    // 手牌状態に応じた処理
-    switch (analysis.handState) {
-      case 'winning':
-        // 上がりの場合：点数計算を実行
-        if (gameContext && drawnTile) {
-          try {
-            scoring = this.scoreHandFromString(
-              tilesStr,
-              drawnTile,
-              options.isTsumo || false,
-              gameContext,
-              {
-                isRiichi: options.isRiichi,
-                openMelds: options.openMelds,
-                bonuses: options.bonuses
-              }
-            );
-            recommendations.push(`和了！ ${scoring.getDisplayString()}`);
-          } catch (error) {
-            recommendations.push(`和了形ですが点数計算でエラー: ${error instanceof Error ? error.message : error}`);
-          }
-        } else {
-          recommendations.push('和了形です。ゲーム状況とツモ牌を指定すると点数を計算できます。');
-        }
-        break;
-
-      case 'tenpai':
-        // テンパイの場合：待ち牌情報
-        recommendations.push(`テンパイ！待ち牌: ${analysis.usefulTiles.join(', ')} (${analysis.usefulTileCount}枚)`);
-        if (analysis.bestHandType === 'chitoitsu') {
-          recommendations.push('七対子でのテンパイです。');
-        } else if (analysis.bestHandType === 'kokushi') {
-          recommendations.push('国士無双でのテンパイです。');
-        }
-        break;
-
-      case 'incomplete':
-        // 未完成の場合：シャンテン数と有効牌
-        recommendations.push(`${analysis.shanten}シャンテン`);
-        if (analysis.usefulTiles.length > 0) {
-          recommendations.push(`有効牌: ${analysis.usefulTiles.join(', ')} (${analysis.usefulTileCount}枚)`);
-        }
-        
-        // 手役の推奨
-        if (analysis.bestHandType === 'chitoitsu') {
-          recommendations.push('七対子を狙っています。');
-        } else if (analysis.bestHandType === 'kokushi') {
-          recommendations.push('国士無双を狙っています。');
-        } else {
-          recommendations.push('通常手を狙っています。');
-        }
-        break;
-    }
-
-    return {
-      analysis,
-      scoring,
-      recommendations
-    };
-  }
-
-  // 便利メソッド - 14枚の手牌文字列を期待
   public scoreHandFromString(
-    tilesStr: string,
-    drawnTile: string,
-    isTsumo: boolean,
-    gameContext: GameContext,
-    options: {
-      isRiichi?: boolean;
-      openMelds?: Component[];
-      bonuses?: BonusPoints;
-    } = {}
-  ): ScoringResult {
-    const tiles = HandParser.parseHandString(tilesStr);
-    
-    if (tiles.length !== 14) {
-      throw new Error(`Hand string must represent exactly 14 tiles, got ${tiles.length}`);
-    }
-
-    // 副露表記がない場合の処理（互換性維持）
-    const handStrWithMelds = options.openMelds && options.openMelds.length > 0
-      ? `${tilesStr} ${options.openMelds.map(meld => HandParser.componentToString(meld)).join(' ')}`
-      : tilesStr;
-      
-    const hand = Hand.fromString(handStrWithMelds, {
-      drawnTile,
-      isTsumo,
-      gameContext,
-      isRiichi: options.isRiichi || false
-    });
-
-    // 上がり判定を最初に実行
-    const handAnalysis = this.analyzeHandState(hand);
-    if (handAnalysis.handState !== 'winning') {
-      throw new Error(`Hand is not winning: ${handAnalysis.message}. Useful tiles: ${handAnalysis.usefulTiles?.join(', ') || 'none'}`);
-    }
-
-    return this.scoreHand(hand, options.bonuses || { riichiSticks: 0, honbaSticks: 0 });
-  }
-
-  /**
-   * 副露表記を含む文字列から点数計算
-   * 例: scoreHandWithMelds("123m456p11z [777p+]", "1z", true, gameContext)
-   */
-  public scoreHandWithMelds(
     handStr: string,
     drawnTile: string,
     isTsumo: boolean,
@@ -275,17 +413,83 @@ export class MahjongScorer {
       isRiichi: options.isRiichi || false
     });
 
-    // 副露がある場合は scoreHand 内部で適切に処理される
+    const expectedCount = hand.calculateExpectedTileCount();
+    if (hand.getConcealedTileCount() !== expectedCount) {
+      throw new Error(
+        `手牌の枚数が不正です: ${hand.getConcealedTileCount()}枚（期待値: ${expectedCount}枚）`
+      );
+    }
+
     return this.scoreHand(hand, options.bonuses || { riichiSticks: 0, honbaSticks: 0 });
   }
 
-  public calculateShantenFromString(tilesStr: string, drawnTile: string, gameContext: GameContext): ShantenAnalysisResult {
+  /**
+   * 手牌を包括的に評価（シャンテン数に応じて適切な情報を返す）
+   */
+  public evaluateHand(
+    tilesStr: string,
+    drawnTile: string,
+    gameContext: GameContext,
+    options: {
+      isTsumo?: boolean;
+      isRiichi?: boolean;
+      bonuses?: BonusPoints;
+    } = {}
+  ): {
+    analysis: HandAnalysisResult;
+    scoring?: ScoringResult;
+    recommendations: string[];
+  } {
     const hand = Hand.fromString(tilesStr, {
       drawnTile,
-      isTsumo: true,
-      gameContext
+      isTsumo: options.isTsumo || false,
+      gameContext,
+      isRiichi: options.isRiichi
     });
-    return this.calculateShanten(hand);
-  }
+    const analysis = this.analyzeHandState(hand);
 
+    let scoring: ScoringResult | undefined;
+    const recommendations: string[] = [];
+
+    switch (analysis.handState) {
+      case 'winning':
+        try {
+          scoring = this.scoreHand(hand, options.bonuses || { riichiSticks: 0, honbaSticks: 0 });
+          recommendations.push(`和了！ ${scoring.getDisplayString()}`);
+        } catch (error) {
+          recommendations.push(`和了形ですが点数計算でエラー: ${error instanceof Error ? error.message : error}`);
+        }
+        break;
+
+      case 'tenpai':
+        recommendations.push(`テンパイ！待ち牌: ${analysis.usefulTiles.join(', ')} (残り${analysis.usefulTileCount}枚)`);
+        if (analysis.bestHandType === 'chitoitsu') {
+          recommendations.push('七対子でのテンパイです。');
+        } else if (analysis.bestHandType === 'kokushi') {
+          recommendations.push('国士無双でのテンパイです。');
+        }
+        break;
+
+      case 'incomplete':
+        recommendations.push(`${analysis.shanten}シャンテン`);
+        if (analysis.usefulTiles.length > 0) {
+          recommendations.push(`有効牌: ${analysis.usefulTiles.join(', ')} (残り${analysis.usefulTileCount}枚)`);
+        }
+
+        if (analysis.bestHandType === 'chitoitsu') {
+          recommendations.push('七対子を狙っています。');
+        } else if (analysis.bestHandType === 'kokushi') {
+          recommendations.push('国士無双を狙っています。');
+        } else {
+          recommendations.push('通常手を狙っています。');
+        }
+        break;
+    }
+
+    return {
+      analysis,
+      scoring,
+      recommendations
+    };
+  }
 }

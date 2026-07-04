@@ -18,6 +18,20 @@ function getPair(combination: ComponentCombination): Component {
   return pair;
 }
 
+function getAllTiles(combination: ComponentCombination): Tile[] {
+  return combination.components.flatMap(c => c.tiles);
+}
+
+// 役牌（三元牌・場風・自風）かどうか
+function isYakuhaiTile(tile: Tile, context: YakuContext): boolean {
+  if (tile.isDragon()) return true;
+  if (tile.isWind()) {
+    return tile.value === context.gameContext.roundWind ||
+           tile.value === context.gameContext.playerWind;
+  }
+  return false;
+}
+
 export interface YakuResult {
   readonly name: string;
   readonly hanValue: number;
@@ -36,7 +50,7 @@ export abstract class Yaku {
     return [];
   }
 
-  public getHanValue(_context?: YakuContext): number {
+  public getHanValue(_combination: ComponentCombination, _context: YakuContext): number {
     return this.hanValue;
   }
 }
@@ -69,20 +83,21 @@ export class PinfuYaku extends Yaku {
 
   public isApplicable(combination: ComponentCombination, context: YakuContext): boolean {
     if (context.isOpenHand) return false;
-    
+
     // 4面子が全て順子
     const allMelds = getMelds(combination);
-    if (allMelds.some(meld => meld.type !== 'sequence')) {
+    if (allMelds.length !== 4 || allMelds.some(meld => meld.type !== ComponentType.SEQUENCE)) {
       return false;
     }
 
-    // 雀頭が役牌でない
-    if (getPair(combination).isValuePair()) {
+    // 雀頭が役牌（三元牌・場風・自風）でない（客風は可）
+    const pairTile = getPair(combination).getTileValue();
+    if (isYakuhaiTile(pairTile, context)) {
       return false;
     }
 
-    // 両面待ち（TODO: 待ちタイプの判定を別途実装）
-    return true; // 暫定的にtrue
+    // 両面待ち
+    return context.waitType === 'ryanmen';
   }
 }
 
@@ -92,15 +107,8 @@ export class TanyaoYaku extends Yaku {
   public readonly isYakuman = false;
 
   public isApplicable(combination: ComponentCombination, _context: YakuContext): boolean {
-    const allMelds = getMelds(combination);
-    const pair = getPair(combination);
-    const allTiles = [
-      ...allMelds.flatMap((meld: Component) => meld.tiles),
-      ...pair.tiles
-    ];
-
-    // 副露がある場合も適用可能（クイタン）
-    return allTiles.every(tile => tile.isSimple());
+    // 副露がある場合も適用可能（クイタン）。七対子形にも対応するため全Componentの牌で判定
+    return getAllTiles(combination).every(tile => tile.isSimple());
   }
 }
 
@@ -110,20 +118,27 @@ export class YakuhaiYaku extends Yaku {
   public readonly isYakuman = false;
 
   public isApplicable(combination: ComponentCombination, context: YakuContext): boolean {
-    const allMelds = getMelds(combination);
-    const pair = getPair(combination);
-    return allMelds.some(meld => 
-      meld.type === ComponentType.TRIPLET && this.isYakuhaiTile(meld.getTileValue(), context)
-    ) || pair.isValuePair();
+    return this.countYakuhaiMelds(combination, context) > 0;
   }
 
-  private isYakuhaiTile(tile: Tile, context: YakuContext): boolean {
-    if (tile.isDragon()) return true;
-    if (tile.isWind()) {
-      return tile.value === context.gameContext.roundWind || 
-             tile.value === context.gameContext.playerWind;
+  public getHanValue(combination: ComponentCombination, context: YakuContext): number {
+    // 役牌の刻子・槓子1つにつき1翻（連風牌は場風+自風で2翻になる）
+    return this.countYakuhaiMelds(combination, context);
+  }
+
+  private countYakuhaiMelds(combination: ComponentCombination, context: YakuContext): number {
+    let count = 0;
+    for (const meld of getMelds(combination)) {
+      if (meld.type !== ComponentType.TRIPLET && meld.type !== ComponentType.QUAD) continue;
+      const tile = meld.getTileValue();
+      if (tile.isDragon()) {
+        count++;
+      } else if (tile.isWind()) {
+        if (tile.value === context.gameContext.roundWind) count++;
+        if (tile.value === context.gameContext.playerWind) count++;
+      }
     }
-    return false;
+    return count;
   }
 }
 
@@ -133,10 +148,17 @@ export class ChitoitsuYaku extends Yaku {
   public readonly hanValue = 2;
   public readonly isYakuman = false;
 
-  public isApplicable(_combination: ComponentCombination, _context: YakuContext): boolean {
-    // 七対子は特殊な形なので、通常のmelds構造では判定できない
-    // TODO: 七対子専用の判定ロジックを実装
-    return false;
+  public isApplicable(combination: ComponentCombination, context: YakuContext): boolean {
+    if (context.isOpenHand) return false;
+
+    // 7つの対子で構成され、全て異なる牌種であること
+    const components = combination.components;
+    if (components.length !== 7 || components.some(c => c.type !== ComponentType.PAIR)) {
+      return false;
+    }
+
+    const tileKinds = new Set(components.map(c => c.getTileValue().index));
+    return tileKinds.size === 7;
   }
 }
 
@@ -163,8 +185,8 @@ export class IttsuYaku extends Yaku {
     
     return false;
   }
-  
-  public getHanValue(context: YakuContext): number {
+
+  public getHanValue(_combination: ComponentCombination, context: YakuContext): number {
     // 副露がある場合は1翻（喰い下がり）
     return context.isOpenHand ? 1 : 2;
   }
@@ -213,8 +235,8 @@ export class SanshokudoujunYaku extends Yaku {
     
     return false;
   }
-  
-  public getHanValue(context: YakuContext): number {
+
+  public getHanValue(_combination: ComponentCombination, context: YakuContext): number {
     // 副露がある場合は1翻（喰い下がり）
     return context.isOpenHand ? 1 : 2;
   }
@@ -256,19 +278,16 @@ export class HonroutouYaku extends Yaku {
   public readonly isYakuman = false;
 
   public isApplicable(combination: ComponentCombination, _context: YakuContext): boolean {
-    const allMelds = getMelds(combination);
-    const pair = getPair(combination);
-    const allTiles = [
-      ...allMelds.flatMap((meld: Component) => meld.tiles),
-      ...pair.tiles
-    ];
-
-    // 全て刻子・槓子・対子（順子がない）
-    const hasSequence = allMelds.some(meld => meld.type === ComponentType.SEQUENCE);
-    if (hasSequence) return false;
+    // 全て刻子・槓子・対子で構成（順子がない）。対々和形・七対子形の両方に対応
+    const validShape = combination.components.every(c =>
+      c.type === ComponentType.TRIPLET ||
+      c.type === ComponentType.QUAD ||
+      c.type === ComponentType.PAIR
+    );
+    if (!validShape) return false;
 
     // 全て幺九牌（1・9・字牌）
-    return allTiles.every(tile => tile.isTerminal());
+    return getAllTiles(combination).every(tile => tile.isTerminal());
   }
 }
 
@@ -293,20 +312,16 @@ export class KokushimusouYaku extends Yaku {
   public readonly isYakuman = true;
 
   public isApplicable(combination: ComponentCombination, _context: YakuContext): boolean {
-    // 国士無双は特殊な形なので、面子が空
-    const allMelds = getMelds(combination);
-    if (allMelds.length !== 0) return false;
-    
-    const pair = getPair(combination);
-    const allTiles = [...pair.tiles];
-    
-    // 13種類の幺九牌 + 1枚の対子
-    const terminalTypes = new Set();
+    // 14枚全てが幺九牌で、13種類ちょうど（1種のみ対子）
+    const allTiles = getAllTiles(combination);
+    if (allTiles.length !== 14) return false;
+
+    const terminalTypes = new Set<number>();
     for (const tile of allTiles) {
       if (!tile.isTerminal()) return false;
-      terminalTypes.add(`${tile.suit}-${tile.value}`);
+      terminalTypes.add(tile.index);
     }
-    
+
     return terminalTypes.size === 13;
   }
 }
@@ -317,12 +332,13 @@ export class SuuankoYaku extends Yaku {
   public readonly isYakuman = true;
 
   public isApplicable(combination: ComponentCombination, context: YakuContext): boolean {
-    const concealedTriplets = combination.components.filter((meld: Component) => 
-      meld.isConcealed && 
+    const concealedTriplets = combination.components.filter((meld: Component) =>
+      meld.isConcealed &&
       (meld.type === ComponentType.TRIPLET || meld.type === ComponentType.QUAD)
     );
-    
-    return concealedTriplets.length === 4 && context.isTsumo;
+
+    // ツモ和了、または単騎待ち（四暗刻単騎）のみ。シャンポンロンは明刻扱いで不成立
+    return concealedTriplets.length === 4 && (context.isTsumo || context.waitType === 'tanki');
   }
 }
 
@@ -372,12 +388,10 @@ export class YakuDetector {
     
     for (const yaku of this.yakuList) {
       if (yaku.isApplicable(combination, context)) {
-        // 喰い下がりを考慮した翻数を取得
-        const hanValue = this.getAdjustedHanValue(yaku, context);
-        
+        // 喰い下がり・役牌の複数などは各役のgetHanValueが考慮する
         results.push({
           name: yaku.name,
-          hanValue: hanValue,
+          hanValue: yaku.getHanValue(combination, context),
           isYakuman: yaku.isYakuman,
           isSuppressed: false
         });
@@ -385,15 +399,6 @@ export class YakuDetector {
     }
 
     return this.applySuppression(results);
-  }
-
-  private getAdjustedHanValue(yaku: Yaku, context: YakuContext): number {
-    // 喰い下がり対応の役かチェック
-    if (yaku instanceof IttsuYaku || yaku instanceof SanshokudoujunYaku) {
-      return context.isOpenHand ? yaku.hanValue - 1 : yaku.hanValue;
-    }
-    
-    return yaku.hanValue;
   }
 
   public calculateTotalHan(yakuResults: YakuResult[]): number {
@@ -409,20 +414,9 @@ export class YakuDetector {
   }
 
   private applySuppression(yakuResults: YakuResult[]): YakuResult[] {
-    // 役の抑制関係を適用
+    // 役の抑制関係を適用（平和とツモは両立し、符計算側で平和ツモ20符として扱う）
     const results = [...yakuResults];
-    
-    // 平和とツモの複合は平和を優先（符計算に影響）
-    const hasPinfu = results.some(r => r.name === '平和');
-    const hasTsumo = results.some(r => r.name === 'ツモ');
-    
-    if (hasPinfu && hasTsumo) {
-      const tsumoIndex = results.findIndex(r => r.name === 'ツモ');
-      if (tsumoIndex >= 0) {
-        results[tsumoIndex] = { ...results[tsumoIndex], isSuppressed: true };
-      }
-    }
-    
+
     // 役満がある場合は通常役を抑制
     const hasYakuman = results.some(r => r.isYakuman);
     if (hasYakuman) {
@@ -432,7 +426,7 @@ export class YakuDetector {
         }
       }
     }
-    
+
     return results;
   }
 

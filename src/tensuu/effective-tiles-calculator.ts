@@ -78,6 +78,11 @@ export class EffectiveTilesCalculator {
     const allTiles = TILE_NAMES.map(tileName => new Tile(tileName));
     
     for (const testTile of allTiles) {
+      // 既に4枚使い切っている牌はツモれないのでスキップ（5枚目の追加は不正）
+      if (handTileCount.getCount(testTile.index) >= 4) {
+        continue;
+      }
+
       // 牌を1枚追加してテスト用手牌を作成
       const testTileCount = handTileCount.clone();
       testTileCount.addTile(testTile);

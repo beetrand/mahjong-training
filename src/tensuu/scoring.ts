@@ -3,7 +3,7 @@
 import type { ComponentCombination } from '../common/component';
 import { Component, ComponentType } from '../common/component';
 import type { YakuResult } from './yaku';
-import type { FuContext, BonusPoints } from '../common/types';
+import type { FuContext, BonusPoints, WaitType } from '../common/types';
 
 export interface FuResult {
   readonly totalFu: number;
@@ -44,19 +44,36 @@ export type LimitHandType = typeof LimitHandType[keyof typeof LimitHandType];
 
 export class FuCalculator {
   public calculateFu(combination: ComponentCombination, context: FuContext): FuResult {
+    // 七対子は一律25符（切り上げなし）
+    if (this.isChitoitsuShape(combination)) {
+      return {
+        totalFu: 25,
+        breakdown: { baseFu: 25, meldsFu: 0, pairFu: 0, waitFu: 0, winningMethodFu: 0, concealedFu: 0 }
+      };
+    }
+
     const baseFu = this.getBaseFu();
-    
+
     // 面子と対子を分離
     const melds = combination.components.filter(c => c.isCompleteMentsu());
     const pair = combination.components.find(c => c.type === ComponentType.PAIR);
-    
+
     if (!pair) {
       throw new Error('Pair not found in ComponentCombination');
     }
-    
+
     const meldsFu = this.getComponentsFu(melds, context);
     const pairFu = this.getPairFu(pair, context);
-    const waitFu = 0; // TODO: 待ちタイプは別途計算が必要
+    const waitFu = this.getWaitFu(context.waitType);
+
+    // 平和ツモ: 門前ツモで加符が一切ない場合はツモ2符を加えず20符
+    if (!context.isOpenHand && context.isTsumo && meldsFu + pairFu + waitFu === 0) {
+      return {
+        totalFu: 20,
+        breakdown: { baseFu, meldsFu: 0, pairFu: 0, waitFu: 0, winningMethodFu: 0, concealedFu: 0 }
+      };
+    }
+
     const winningMethodFu = this.getWinningMethodFu(context);
     const concealedFu = this.getConcealedFu(context);
 
@@ -74,6 +91,11 @@ export class FuCalculator {
         concealedFu
       }
     };
+  }
+
+  private isChitoitsuShape(combination: ComponentCombination): boolean {
+    return combination.components.length === 7 &&
+           combination.components.every(c => c.type === ComponentType.PAIR);
   }
 
   private getBaseFu(): number {
@@ -133,8 +155,17 @@ export class FuCalculator {
     }
   }
 
-  // TODO: 待ちタイプ判定が必要な場合は別途実装
-  // private getWaitFu(waitType: WaitType): number { ... }
+  private getWaitFu(waitType: WaitType | null): number {
+    // 嵌張・辺張・単騎は2符、両面・シャンポンは0符
+    switch (waitType) {
+      case 'kanchan':
+      case 'penchan':
+      case 'tanki':
+        return 2;
+      default:
+        return 0;
+    }
+  }
 
   private getWinningMethodFu(context: FuContext): number {
     if (context.isTsumo) {

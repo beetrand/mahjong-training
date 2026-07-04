@@ -3,6 +3,7 @@ import { Hand } from '../common/hand';
 import { Tile } from '../common/tile';
 import { TileGenerator } from '../common/tile-generator';
 import { HandAnalyzer } from '../tensuu/hand-analyzer';
+import { MahjongScorer } from '../tensuu/mahjong-scorer';
 import type { Wind } from '../common/types';
 
 export class SimpleMahjongGame {
@@ -10,6 +11,7 @@ export class SimpleMahjongGame {
   protected hand!: Hand;
   private mountain: Tile[];
   private handAnalyzer: HandAnalyzer;
+  private scorer: MahjongScorer;
   private gameContext: any;
   private turnCount: number;
   private discardedTiles: Tile[];
@@ -21,6 +23,7 @@ export class SimpleMahjongGame {
     });
     this.mountain = []
     this.handAnalyzer = new HandAnalyzer();
+    this.scorer = new MahjongScorer();
 
     this.gameContext = {
       roundWind: 1 as Wind,
@@ -94,9 +97,12 @@ export class SimpleMahjongGame {
       const winAnalysis = this.handAnalyzer.analyzeWinning(this.hand);
       if (winAnalysis.isWinning) {
         console.log('\n🎉 和了！おめでとうございます！');
-        
+
         // 和了詳細情報を表示
         this.displayWinningDetails(winAnalysis);
+
+        // 点数計算結果を表示
+        this.displayScore();
         break;
       }
       
@@ -291,6 +297,40 @@ export class SimpleMahjongGame {
     if (progress.tenpaiEffectiveTiles && progress.tenpaiEffectiveTiles.allEffectiveTiles.length > 0) {
       const allWaitingTiles = this.groupTilesByType(progress.tenpaiEffectiveTiles.allEffectiveTiles);
       console.log(`\n全待ち牌: ${allWaitingTiles}`);
+    }
+  }
+
+  /**
+   * 点数計算結果（役・符内訳・点数）を表示
+   */
+  private displayScore(): void {
+    try {
+      const result = this.scorer.scoreHand(this.hand);
+
+      console.log('\n━━━ 点数計算 ━━━');
+
+      // 役の一覧
+      const activeYaku = result.yakuResults.filter(y => !y.isSuppressed);
+      console.log('役:');
+      for (const yaku of activeYaku) {
+        console.log(`  ${yaku.name}: ${yaku.isYakuman ? '役満' : `${yaku.hanValue}翻`}`);
+      }
+
+      // 符の内訳（役満以外）
+      if (!result.scoreResult.isLimitHand || result.scoreResult.limitHandType !== 'yakuman') {
+        const b = result.fuResult.breakdown;
+        const parts: string[] = [`基本符${b.baseFu}`];
+        if (b.meldsFu > 0) parts.push(`面子${b.meldsFu}`);
+        if (b.pairFu > 0) parts.push(`雀頭${b.pairFu}`);
+        if (b.waitFu > 0) parts.push(`待ち${b.waitFu}`);
+        if (b.winningMethodFu > 0) parts.push(`ツモ${b.winningMethodFu}`);
+        console.log(`符内訳: ${parts.join(' + ')} → ${result.getTotalFu()}符`);
+      }
+
+      // 合計
+      console.log(`結果: ${result.getDisplayString()}`);
+    } catch (error) {
+      console.log(`点数計算エラー: ${error instanceof Error ? error.message : error}`);
     }
   }
 

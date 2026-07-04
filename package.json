@@ -8,10 +8,12 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
+    "game": "tsx src/games/play-game.ts",
     "test": "jest",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
-    "validate:shanten": "tsx src/tests/run-validation.ts",
+    "validate:shanten": "tsx src/tests/shanten-validation.ts",
+    "validate:scoring": "tsx src/tests/scoring-validation.ts",
     "validate:small": "tsx src/tests/shanten-validation.ts 100",
     "validate:medium": "tsx src/tests/shanten-validation.ts 1000"
   },

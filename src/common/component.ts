@@ -37,13 +37,9 @@ export class Component {
     this.tiles = [...tiles].sort(Tile.compare);
     this.type = type;
     this.isConcealed = isConcealed;
+    // meldInfoは副露（チー・ポン・明槓）の場合のみ。ロン和了で完成した明刻はmeldInfoなしの明扱い
     this.meldInfo = meldInfo;
-    
-    // 副露の場合は必ずmeldInfoが必要
-    if (!isConcealed && !meldInfo) {
-      throw new Error('Open meld must have meld info');
-    }
-    
+
     this.validateComponent();
   }
 
@@ -98,7 +94,7 @@ export class Component {
       throw new Error('Triplet must have exactly 3 tiles');
     }
     const firstTile = this.tiles[0];
-    if (!this.tiles.every(t => t.equals(firstTile))) {
+    if (!this.tiles.every(t => t.equalsIgnoreRed(firstTile))) {
       throw new Error('Triplet tiles must be identical');
     }
   }
@@ -108,7 +104,7 @@ export class Component {
       throw new Error('Quad must have exactly 4 tiles');
     }
     const firstTile = this.tiles[0];
-    if (!this.tiles.every(t => t.equals(firstTile))) {
+    if (!this.tiles.every(t => t.equalsIgnoreRed(firstTile))) {
       throw new Error('Quad tiles must be identical');
     }
   }
@@ -117,7 +113,7 @@ export class Component {
     if (this.tiles.length !== 2) {
       throw new Error('Pair must have exactly 2 tiles');
     }
-    if (!this.tiles[0].equals(this.tiles[1])) {
+    if (!this.tiles[0].equalsIgnoreRed(this.tiles[1])) {
       throw new Error('Pair tiles must be identical');
     }
   }
@@ -240,7 +236,7 @@ export class Component {
 
       case 2:
         // 対子かターツかを判定
-        if (sortedTiles[0].equals(sortedTiles[1])) {
+        if (sortedTiles[0].equalsIgnoreRed(sortedTiles[1])) {
           return Component.createPair([sortedTiles[0], sortedTiles[1]]);
         } else {
           return Component.createTaatsu([sortedTiles[0], sortedTiles[1]]);
@@ -248,7 +244,7 @@ export class Component {
 
       case 3:
         // 刻子か順子かを判定
-        if (sortedTiles[0].equals(sortedTiles[1]) && sortedTiles[1].equals(sortedTiles[2])) {
+        if (sortedTiles[0].equalsIgnoreRed(sortedTiles[1]) && sortedTiles[1].equalsIgnoreRed(sortedTiles[2])) {
           return Component.createTriplet([sortedTiles[0], sortedTiles[1], sortedTiles[2]], isConcealed);
         } else {
           return Component.createSequence([sortedTiles[0], sortedTiles[1], sortedTiles[2]], isConcealed);

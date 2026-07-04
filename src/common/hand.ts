@@ -10,7 +10,7 @@ export class Hand {
   public tiles: Tile[];
   public readonly openMelds: Component[];
   public drawnTile: Tile | null;      // ツモ牌（和了時は和了牌、非和了時も意味を持つ）
-  public readonly isTsumo: boolean;
+  public isTsumo: boolean;            // draw/discardで更新される
   public readonly isRiichi: boolean;
   public readonly gameContext: GameContext;
   
@@ -215,14 +215,14 @@ export class Hand {
     
     // 牌を除去
     this.tiles.splice(tileIndex, 1);
-  
 
     // 自摸牌をnullに設定
     this.drawnTile = null;
-    
+    this.isTsumo = false;
+
     // 手牌をソート
     this.tiles.sort(Tile.compare);
-    
+
     // 牌種別カウントを更新
     this.updateTileCount();
   }
@@ -237,7 +237,8 @@ export class Hand {
     this.tiles.sort(Tile.compare);
     // 新しい牌をツモ牌として設定
     this.drawnTile = tileToAdd;
-    
+    this.isTsumo = true;
+
     // 牌種別カウントを更新
     this.updateTileCount();
   }

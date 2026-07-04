@@ -91,6 +91,7 @@ export interface FuContext {
   winningTile: string;
   isTsumo: boolean;
   isOpenHand: boolean;
+  waitType: WaitType | null;   // 和了時の待ちタイプ（待ち符の計算に使用）
 }
 
 // 役判定コンテキスト
@@ -100,6 +101,7 @@ export interface YakuContext {
   isTsumo: boolean;
   isRiichi: boolean;
   isOpenHand: boolean;
+  waitType: WaitType | null;   // 和了時の待ちタイプ（平和・四暗刻単騎などの判定に使用）
 }
 
 // ボーナス点数
