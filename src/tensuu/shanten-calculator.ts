@@ -442,19 +442,23 @@ export class ShantenCalculator {
       return Infinity;
     }
     
-    let pairs = 0;      // 対子の数
-    
-    // 各牌種について分析
+    let pairs = 0;      // 対子の数（同じ種類は1対子までしか数えない）
+    let kinds = 0;      // 牌の種類数
+
     for (let i = 0; i < 34; i++) {
       const count = handTileCount.getCount(i);
-        if (count >= 2) {
-          pairs++;
-        }
+      if (count >= 1) {
+        kinds++;
+      }
+      if (count >= 2) {
+        pairs++;
+      }
     }
-    
-    // 基本シャンテン数：7対子 - 現在の対子数
-    let shanten = 6 - pairs;
-    
+
+    // 七対子は7種類の対子が必要。同種3枚目以降は対子にできないため、
+    // 種類数が7未満の場合は不足分を加算する
+    const shanten = 6 - pairs + Math.max(0, 7 - kinds);
+
     return Math.max(shanten, -1);
   }
 
