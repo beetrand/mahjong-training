@@ -18,9 +18,11 @@
     "validate:medium": "tsx src/tests/shanten-validation.ts 1000"
   },
   "dependencies": {
-    "@rollup/rollup-win32-x64-msvc": "^4.43.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
+  },
+  "optionalDependencies": {
+    "@rollup/rollup-win32-x64-msvc": "^4.43.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.25.0",
