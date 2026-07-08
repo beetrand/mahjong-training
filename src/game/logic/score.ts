@@ -49,6 +49,7 @@ export interface TryScoreArgs {
   playerDiscardCount: number;
   doraIndicators: Tile[];
   uraDoraIndicators: Tile[];
+  isRinshan?: boolean;            // 和了牌が嶺上牌か（カン直後のツモ）
 }
 
 /**
@@ -62,7 +63,9 @@ export function tryScore(args: TryScoreArgs): ScoringResult | null {
   const winConditions: WinConditions = {
     isIppatsu: args.riichi.ippatsuActive,
     isDoubleRiichi: args.riichi.isDouble,
-    isHaitei: args.isTsumo && args.wallCount === 0,
+    isRinshan: args.isTsumo && !!args.isRinshan,
+    // 嶺上牌での和了は海底扱いにしない
+    isHaitei: args.isTsumo && args.wallCount === 0 && !args.isRinshan,
     isHoutei: !args.isTsumo && args.wallCount === 0,
     isTenhou: args.isTsumo && args.turn === 1 &&
               args.playerDiscardCount === 0 && args.melds.length === 0

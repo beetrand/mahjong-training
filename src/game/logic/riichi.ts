@@ -15,14 +15,15 @@ export function findRiichiDiscardOptions(
   melds: readonly Component[],
   wallCount: number
 ): number[] {
-  if (!drawnTile || melds.length > 0 || wallCount === 0) return [];
+  // 暗槓は門前を崩さないのでリーチ可能。明副露があれば不可
+  if (!drawnTile || melds.some(m => !m.isConcealed) || wallCount === 0) return [];
 
   const fullTiles = [...tiles, drawnTile];
   const options: number[] = [];
 
   for (let i = 0; i < fullTiles.length; i++) {
     const remaining = fullTiles.filter((_, idx) => idx !== i);
-    if (shantenCalculator.calculateShanten(new Hand(remaining)).shanten === 0) {
+    if (shantenCalculator.calculateShanten(new Hand(remaining, [...melds])).shanten === 0) {
       options.push(i);
     }
   }

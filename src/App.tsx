@@ -187,12 +187,17 @@ function Actions() {
   const pendingTsumo = useGameStore((s) => s.round.pendingTsumo);
   const pendingCall = useGameStore((s) => s.round.pendingCall);
   const riichi = useGameStore((s) => s.player.riichi);
+  const melds = useGameStore((s) => s.player.melds);
+  const kanOptions = useGameStore((s) => s.kanOptions);
   const declareTsumo = useGameStore((s) => s.declareTsumo);
   const declareRon = useGameStore((s) => s.declareRon);
   const startRiichiDeclaration = useGameStore((s) => s.startRiichiDeclaration);
   const cancelRiichiDeclaration = useGameStore((s) => s.cancelRiichiDeclaration);
   const callPon = useGameStore((s) => s.callPon);
   const callChi = useGameStore((s) => s.callChi);
+  const callAnkan = useGameStore((s) => s.callAnkan);
+  const callKakan = useGameStore((s) => s.callKakan);
+  const callDaiminkan = useGameStore((s) => s.callDaiminkan);
   const skipCall = useGameStore((s) => s.skipCall);
   const startNewRound = useGameStore((s) => s.startNewRound);
 
@@ -216,6 +221,28 @@ function Actions() {
           リーチ取消
         </button>
       )}
+      {phase === "playerTurn" &&
+        !riichi.declaring &&
+        kanOptions.ankan.map((tile, i) => (
+          <button
+            key={`ankan-${i}`}
+            className="action-button call"
+            onClick={() => callAnkan(i)}
+          >
+            カン（{tile.toString()}）
+          </button>
+        ))}
+      {phase === "playerTurn" &&
+        !riichi.declaring &&
+        kanOptions.kakan.map((meldIndex, i) => (
+          <button
+            key={`kakan-${i}`}
+            className="action-button call"
+            onClick={() => callKakan(i)}
+          >
+            加カン（{melds[meldIndex]?.getTileValue().toString()}）
+          </button>
+        ))}
       {phase === "callChance" && pendingCall && (
         <>
           <span className="ron-info">
@@ -229,6 +256,11 @@ function Actions() {
           {pendingCall.canPon && (
             <button className="action-button call" onClick={() => void callPon()}>
               ポン
+            </button>
+          )}
+          {pendingCall.canKan && (
+            <button className="action-button call" onClick={() => callDaiminkan()}>
+              カン
             </button>
           )}
           {pendingCall.chiOptions.map((option, i) => (
