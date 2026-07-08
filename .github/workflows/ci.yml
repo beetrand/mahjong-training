@@ -1,0 +1,33 @@
+# CI: push・PRのたびにビルド・テスト・外部正解データ検証を自動実行する
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 依存パッケージのインストール
+        run: npm ci
+
+      - name: ビルド（tsc + vite）
+        run: npm run build
+
+      - name: 単体テスト（jest）
+        run: npm test
+
+      - name: シャンテン数検証（正解データ10000件）
+        run: npm run validate:shanten
+
+      - name: 点数計算検証（正解データ10000件）
+        run: npm run validate:scoring
