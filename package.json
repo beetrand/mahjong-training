@@ -19,7 +19,8 @@
   },
   "dependencies": {
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "zustand": "^5.0.14"
   },
   "optionalDependencies": {
     "@rollup/rollup-win32-x64-msvc": "^4.43.0"
