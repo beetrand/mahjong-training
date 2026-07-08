@@ -123,15 +123,6 @@ export interface BonusPoints {
   honbaSticks: number;   // 本場
 }
 
-// 手牌オプション（Component配列を使用）
-export interface HandOptions {
-  drawnTile: string | null;        // ツモ牌（和了時は和了牌、非和了時も意味を持つ、nullの場合は自摸なし）
-  isTsumo: boolean;
-  isRiichi?: boolean;
-  gameContext: GameContext;
-  winConditions?: WinConditions;   // 状況役の成立条件（省略時は全てfalse）
-}
-
 // 手牌状態の種類
 export const HandState = {
   WINNING: 'winning',        // 上がり (-1シャンテン)

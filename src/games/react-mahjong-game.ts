@@ -377,8 +377,7 @@ export class ReactMahjongGame {
   }
 
   private finishRyuukyoku(): void {
-    const hand = this.buildCurrentHand();
-    const shanten = this.shantenCalculator.calculateShanten(hand, this.drawnTile !== null).shanten;
+    const shanten = this.shantenCalculator.calculateShanten(this.buildHand()).shanten;
     this.result = {
       type: 'ryuukyoku',
       isPlayerTenpai: shanten <= 0
@@ -399,14 +398,9 @@ export class ReactMahjongGame {
     };
   }
 
-  /** 現在の手牌（ツモ牌があれば含む）のHandを作る */
-  private buildCurrentHand(): Hand {
-    const tiles = this.drawnTile ? [...this.playerTiles, this.drawnTile] : [...this.playerTiles];
-    return Hand.create(tiles, [...this.melds], {
-      drawnTile: this.drawnTile ? this.drawnTile.toString() : null,
-      isTsumo: false,
-      gameContext: this.buildGameContext()
-    });
+  /** 現在の手牌（門前13枚相当＋副露）のHandを作る。ツモ牌は含めない */
+  private buildHand(): Hand {
+    return Hand.create([...this.playerTiles], [...this.melds]);
   }
 
   private tryScoreTsumo(): ScoringResult | null {
@@ -419,20 +413,7 @@ export class ReactMahjongGame {
       isDoubleRiichi: this.isDoubleRiichi
     };
 
-    const hand = Hand.create([...this.playerTiles, this.drawnTile], [...this.melds], {
-      drawnTile: this.drawnTile.toString(),
-      isTsumo: true,
-      isRiichi: this.isRiichi,
-      gameContext: this.buildGameContext(),
-      winConditions
-    });
-
-    if (!this.analyzer.isWinning(hand)) return null;
-    try {
-      return this.scorer.scoreHand(hand);
-    } catch {
-      return null; // 役なし
-    }
+    return this.tryScore(this.drawnTile, true, winConditions);
   }
 
   private tryScoreRon(ronTile: Tile): ScoringResult | null {
@@ -442,17 +423,21 @@ export class ReactMahjongGame {
       isDoubleRiichi: this.isDoubleRiichi
     };
 
-    const hand = Hand.create([...this.playerTiles, ronTile], [...this.melds], {
-      drawnTile: ronTile.toString(),
-      isTsumo: false,
-      isRiichi: this.isRiichi,
-      gameContext: this.buildGameContext(),
-      winConditions
-    });
+    return this.tryScore(ronTile, false, winConditions);
+  }
 
-    if (!this.analyzer.isWinning(hand)) return null;
+  /** ツモ・ロン共通の和了判定＋点数計算 */
+  private tryScore(winningTile: Tile, isTsumo: boolean, winConditions: WinConditions): ScoringResult | null {
+    const hand = this.buildHand();
+    if (!this.analyzer.isWinning(hand, winningTile)) return null;
     try {
-      return this.scorer.scoreHand(hand);
+      return this.scorer.scoreHand(hand, {
+        winningTile,
+        isTsumo,
+        isRiichi: this.isRiichi,
+        gameContext: this.buildGameContext(),
+        winConditions
+      });
     } catch {
       return null; // 役なし
     }
@@ -467,11 +452,7 @@ export class ReactMahjongGame {
 
     for (let i = 0; i < fullTiles.length; i++) {
       const remaining = fullTiles.filter((_, idx) => idx !== i);
-      const hand = Hand.create(remaining, [], {
-        drawnTile: null,
-        isTsumo: false,
-        gameContext: this.buildGameContext()
-      });
+      const hand = Hand.create(remaining);
       if (this.shantenCalculator.calculateShanten(hand).shanten === 0) {
         options.push(i === 13 ? 13 : i);
       }
@@ -483,12 +464,12 @@ export class ReactMahjongGame {
 
   /** プレイヤーの現在のシャンテン数（表示用） */
   public getPlayerShanten(): number {
-    return this.shantenCalculator.calculateShanten(this.buildCurrentHand(), this.drawnTile !== null).shanten;
+    return this.shantenCalculator.calculateShanten(this.buildHand()).shanten;
   }
 
   /** テンパイ時の待ち牌（表示用） */
   public getWaitingTiles(): Tile[] {
     if (this.getPlayerShanten() !== 0) return [];
-    return this.analyzer.analyzeHandProgress(this.buildCurrentHand()).effectiveTiles;
+    return this.analyzer.analyzeHandProgress(this.buildHand()).effectiveTiles;
   }
 }
