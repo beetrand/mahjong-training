@@ -49,8 +49,8 @@ export {
 export { Hand } from './common/hand';
 export { HandParser } from './common/hand-parser';
 import { MahjongScorer } from './tensuu/mahjong-scorer';
-import { Hand } from './common/hand';
 export { MahjongScorer };
+export type { WinContext } from './tensuu/mahjong-scorer';
 export { 
   TileSuit,
   MentsuType,
@@ -70,12 +70,11 @@ export type {
   ScoreResult,
   PaymentResult
 } from './tensuu/scoring';
-export type { 
+export type {
   GameContext,
   FuContext,
   YakuContext,
-  BonusPoints,
-  HandOptions
+  BonusPoints
 } from './common/types';
 
 // 便利な関数をエクスポート
@@ -97,17 +96,5 @@ export function createGameContext(
 
 export function createDefaultScorer() {
   return new MahjongScorer();
-}
-
-// 便利関数: Handオブジェクトからシャンテン数を計算
-export function analyzeMeldHand(handStr: string, options: {
-  drawnTile: string;        // ツモ牌（和了時は和了牌、非和了時も意味を持つ）
-  isTsumo: boolean;
-  gameContext: any;
-  isRiichi?: boolean;
-}) {
-  const hand = Hand.fromString(handStr, options);
-  const scorer = new MahjongScorer();
-  return scorer.analyzeHandState(hand);
 }
 

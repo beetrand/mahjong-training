@@ -1,5 +1,5 @@
 // テスト用ヘルパー関数 - 型安全なモック作成
-import type { GameContext, HandOptions } from './types';
+import type { GameContext } from './types';
 import { TileSuit, Wind, Dragon } from './types';
 import { Tile } from './tile';
 
@@ -13,19 +13,6 @@ export function createMockGameContext(overrides: Partial<GameContext> = {}): Gam
     doraIndicators: [],
     uraDoraIndicators: [],
     hasRedDora: false,
-    ...overrides
-  };
-}
-
-/**
- * 型安全なHandOptionsモック作成
- */
-export function createMockHandOptions(overrides: Partial<HandOptions> = {}): HandOptions {
-  return {
-    drawnTile: '1m',
-    isTsumo: true,
-    isRiichi: false,
-    gameContext: createMockGameContext(),
     ...overrides
   };
 }
@@ -99,21 +86,6 @@ export function isGameContext(obj: unknown): obj is GameContext {
     Array.isArray((obj as GameContext).doraIndicators) &&
     Array.isArray((obj as GameContext).uraDoraIndicators) &&
     typeof (obj as GameContext).hasRedDora === 'boolean';
-}
-
-/**
- * 型ガード: オブジェクトがHandOptionsかチェック
- */
-export function isHandOptions(obj: unknown): obj is HandOptions {
-  return obj !== null &&
-    typeof obj === 'object' &&
-    'drawnTile' in obj &&
-    'isTsumo' in obj &&
-    'gameContext' in obj &&
-    typeof (obj as HandOptions).drawnTile === 'string' &&
-    typeof (obj as HandOptions).isTsumo === 'boolean' &&
-    isGameContext((obj as HandOptions).gameContext) &&
-    true; // HandOptions no longer has openMelds property
 }
 
 /**

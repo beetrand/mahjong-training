@@ -67,10 +67,10 @@ export class EffectiveTilesCalculator {
   public calculateEffectiveTiles(hand: Hand): EffectiveTilesResult {
     const effectiveTiles: Tile[] = [];
     
-    // 現在のシャンテン数を計算（自摸牌除外）
-    const currentShantenResult = this.shantenCalculator.calculateShanten(hand, true);
+    // 現在のシャンテン数を計算
+    const currentShantenResult = this.shantenCalculator.calculateShanten(hand);
     const currentShanten = currentShantenResult.shanten;
-    const handTileCount = hand.getTileCount(true);
+    const handTileCount = hand.getTileCount();
     const meldCount = hand.getMeldCount();
     const hasMelds = hand.hasMelds();
     
@@ -131,7 +131,7 @@ export class EffectiveTilesCalculator {
    */
   public calculateTenpaiEffectiveTiles(hand: Hand): TenpaiEffectiveTilesResult | null {
     // 現在のシャンテン数を計算
-    const shantenResult = this.shantenCalculator.calculateShanten(hand, true);
+    const shantenResult = this.shantenCalculator.calculateShanten(hand);
     
     // テンパイでない、または通常手でない場合はnull
     if (shantenResult.shanten !== 0 || shantenResult.handType !== HandType.REGULAR || !shantenResult.optimalStates) {

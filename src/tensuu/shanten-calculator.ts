@@ -1,6 +1,7 @@
 // 新しいシャンテン数計算統合クラス
 
 import { Hand } from '../common/hand';
+import { Tile } from '../common/tile';
 import { HandType } from '../common/types';
 import { TileCount } from '../common/tile-count';
 import { SUIT_RANGES, MAX_TILE_INDEX } from '../common/tile-constants';
@@ -64,22 +65,19 @@ export class ShantenCalculator {
   /**
    * 軽量シャンテン数計算（基本情報のみ）
    * 最も高速な計算で、シャンテン数のみを返す
-   * @param excludeTsumoTile ツモ牌を除外するかどうか（デフォルト: false）
    */
-  public calculateShantenNumber(hand: Hand, excludeTsumoTile: boolean = false): number {
-    const result = this.calculateShanten(hand, excludeTsumoTile);
-    return result.shanten;
+  public calculateShantenNumber(hand: Hand): number {
+    return this.calculateShanten(hand).shanten;
   }
 
   /**
    * シャンテン分析（通常手のみ面子分解結果を含む）
    * 全ての手牌タイプを比較し、最適な結果を返す
    * @param hand 手牌オブジェクト（副露情報含む）
-   * @param excludeTsumoTile ツモ牌を除外するかどうか（デフォルト: false）
    */
-  public calculateShanten(hand: Hand, excludeTsumoTile: boolean = false): ShantenAnalysisResult {
+  public calculateShanten(hand: Hand): ShantenAnalysisResult {
     // 手牌情報を抽出
-    const handTileCount = hand.getTileCount(excludeTsumoTile);
+    const handTileCount = hand.getTileCount();
     const meldCount = hand.getMeldCount();
     const hasMelds = hand.hasMelds();
     
@@ -118,12 +116,22 @@ export class ShantenCalculator {
   }
 
   /**
-   * Hand オブジェクトが和了形かチェック
-   * @param excludeTsumoTile ツモ牌を除外するかどうか（デフォルト: false）
+   * 和了判定の唯一の正規パス
+   * 13枚の手牌に和了牌を加えた14枚がシャンテン-1になるかで判定する
+   * （ツモ・ロン共通。5枚目の牌は和了不可能として弾く）
    */
-  public isWinningHand(hand: Hand, excludeTsumoTile: boolean = false): boolean {
-    const result = this.calculateShanten(hand, excludeTsumoTile);
-    return result.shanten === -1;
+  public isWinningHand(hand: Hand, winningTile: Tile): boolean {
+    const tileCount = hand.getTileCount();
+    if (tileCount.getCount(winningTile.index) >= 4) {
+      return false;
+    }
+    tileCount.addTile(winningTile);
+
+    const regular = this.calculateRegularShanten(tileCount, hand.getMeldCount()).shanten;
+    const chitoitsu = this.calculateChitoitsuShanten(tileCount, hand.hasMelds());
+    const kokushi = this.calculateKokushiShanten(tileCount, hand.hasMelds());
+
+    return Math.min(regular, chitoitsu, kokushi) === -1;
   }
 
   /**

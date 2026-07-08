@@ -13,7 +13,6 @@ dist-ssr
 *.local
 .claude/
 CLAUDE.md
-data
 
 # Editor directories and files
 .vscode/*

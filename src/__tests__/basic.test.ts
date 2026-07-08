@@ -181,31 +181,19 @@ describe('MahjongScorer 基本機能', () => {
   });
 
   test('シャンテン数計算', () => {
-    const hand = Hand.fromString('123m456p789s1122z', {
-      drawnTile: '2z',
-      isTsumo: true,
-      gameContext
-    });
+    const hand = Hand.fromString('123m456p789s1122z');
     const result = scorer.calculateShanten(hand);
     expect(result.shanten).toBeGreaterThanOrEqual(0);
   });
 
   test('和了形の判定', () => {
-    // 123m + 456p + 123s + 789s + 11z の和了形（ツモ1z）
-    const hand = Hand.fromString('123m456p123789s11z', {
-      drawnTile: '1z',
-      isTsumo: true,
-      gameContext
-    });
-    expect(scorer.isWinningHand(hand)).toBe(true);
+    // 123m + 456p + 123s + 789s + 1z のテンパイ形にツモ1zで和了
+    const hand = Hand.fromString('123m456p123789s1z');
+    expect(scorer.isWinningHand(hand, Tile.fromString('1z'))).toBe(true);
 
-    // 和了形でない手牌（3面子 + 2対子 + 浮き牌）
-    const notWinning = Hand.fromString('123m456p789s1122z1m', {
-      drawnTile: '1m',
-      isTsumo: true,
-      gameContext
-    });
-    expect(scorer.isWinningHand(notWinning)).toBe(false);
+    // 和了形でない手牌（3面子 + 2対子）に1mをツモしても和了ではない
+    const notWinning = Hand.fromString('123m456p789s1122z');
+    expect(scorer.isWinningHand(notWinning, Tile.fromString('1m'))).toBe(false);
   });
 
   test('基本的な点数計算（リーチ・平和・ツモ）', () => {
