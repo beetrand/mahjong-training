@@ -70,12 +70,6 @@ export const Dragon = {
 } as const;
 export type Dragon = typeof Dragon[keyof typeof Dragon];
 
-// 牌の定数定義
-export const TILE_NAMES = {
-  WIND: { EAST: 1, SOUTH: 2, WEST: 3, NORTH: 4 },
-  DRAGON: { WHITE: 1, GREEN: 2, RED: 3 }
-} as const;
-
 // ゲーム状況
 export interface GameContext {
   readonly roundWind: Wind;

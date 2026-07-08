@@ -310,7 +310,7 @@ export class MahjongScorer {
     );
 
     return {
-      components: [...completedComponents, ...hand.openMelds],
+      components: [...completedComponents, ...hand.melds],
       winningTile: win.winningTile
     };
   }
