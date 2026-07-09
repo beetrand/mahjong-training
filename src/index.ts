@@ -51,14 +51,13 @@ export { HandParser } from './common/hand-parser';
 import { MahjongScorer } from './tensuu/mahjong-scorer';
 export { MahjongScorer };
 export type { WinContext } from './tensuu/mahjong-scorer';
-export { 
+export {
   TileSuit,
   MentsuType,
   WaitType,
   HandType,
   Wind,
-  Dragon,
-  TILE_NAMES
+  Dragon
 } from './common/types';
 
 // 型のエクスポート

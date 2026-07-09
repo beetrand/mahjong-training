@@ -45,16 +45,11 @@ export interface RegularShantenResult {
 }
 
 /**
- * シャンテン数計算統合クラス
- * 各計算機を統合
- */
-/**
  * 面子分解計算コンテキスト
  */
 interface MentsuAnalysisContext {
   minShanten: number;
   optimalCompositions: MentsuComposition[];
-  debugMode: boolean;
 }
 
 export class ShantenCalculator {
@@ -82,7 +77,7 @@ export class ShantenCalculator {
     const hasMelds = hand.hasMelds();
     
     // 全タイプのシャンテン数を計算
-    const regularShantenResult = this.calculateRegularShanten(handTileCount, meldCount, false);
+    const regularShantenResult = this.calculateRegularShanten(handTileCount, meldCount);
     const chitoitsuShanten = this.calculateChitoitsuShanten(handTileCount, hasMelds);
     const kokushiShanten = this.calculateKokushiShanten(handTileCount, hasMelds);
 
@@ -138,39 +133,24 @@ export class ShantenCalculator {
    * 通常手のシャンテン数を計算（バックトラッキング版）
    * @param handTileCount 手牌の牌種別カウント
    * @param meldCount 副露面子数
-   * @param debugLog デバッグログを出力するか
    * @return シャンテン数と最適な面子構成の候補リスト
    */
-  public calculateRegularShanten(handTileCount: TileCount, meldCount: number, debugLog: boolean = false): RegularShantenResult {
-    
-    // 面子分解コンテキストを作成（スレッドセーフ）
+  public calculateRegularShanten(handTileCount: TileCount, meldCount: number): RegularShantenResult {
     const context: MentsuAnalysisContext = {
       minShanten: 8,
-      optimalCompositions: [],
-      debugMode: debugLog
+      optimalCompositions: []
     };
-    
-    if (context.debugMode) {
-      console.log(`\n=== バックトラッキング開始 ===`);
-      console.log(`手牌: ${this.tileCountToString(handTileCount)}`);
-      console.log(`副露面子数: ${meldCount}`);
-    }
-    
+
     const initialState: MentsuComposition = {
       mentsuCount: meldCount,
       toitsuCount: 0,
       taatsuCount: 0,
       components: []
     };
-    
+
     // バックトラッキング開始
     this.backtrack(handTileCount.clone(), 0, initialState, context);
-    
-    if (context.debugMode) {
-      this.outputDebugResults(context);
-    }
-    
-    // 結果を返す
+
     return {
       shanten: context.minShanten,
       optimalCompositions: [...context.optimalCompositions] // 最適な状態をコピー
@@ -341,7 +321,8 @@ export class ShantenCalculator {
   }
 
   /**
-   * 残り牌を孤立牌として状態に追加（デバッグ時のみ）
+   * 残り牌を孤立牌として状態に追加
+   * 面子構成に孤立牌を含めることで、テンパイ分析（単騎待ち検出など）が可能になる
    */
   private addRemainingTilesToState(tiles: TileCount, state: MentsuComposition): void {
     // 残った牌を孤立牌として追加
@@ -354,7 +335,7 @@ export class ShantenCalculator {
   }
 
   /**
-   * 残り牌を孤立牌として状態から削除（デバッグ時のみ）
+   * 残り牌を孤立牌として状態から削除（addRemainingTilesToStateの巻き戻し）
    */
   private removeRemainingTilesFromState(tiles: TileCount, state: MentsuComposition): void {
     // 残った牌の数だけpop
@@ -365,79 +346,6 @@ export class ShantenCalculator {
       }
     }
   }
-
-  /**
-   * TileCountを文字列表現に変換
-   */
-  private tileCountToString(tileCount: TileCount): string {
-    const tiles: string[] = [];
-    for (let i = 0; i < 34; i++) {
-      const count = tileCount.getCount(i);
-      for (let j = 0; j < count; j++) {
-        tiles.push(this.indexToTileString(i));
-      }
-    }
-    return tiles.join(' ');
-  }
-
-  /**
-   * インデックスから牌文字列に変換
-   */
-  private indexToTileString(index: number): string {
-    if (index < 9) return `${index + 1}m`;
-    if (index < 18) return `${index - 8}p`;
-    if (index < 27) return `${index - 17}s`;
-    const honor = index - 27 + 1;
-    return `${honor}z`;
-  }
-
-  /**
-   * デバッグ結果の出力
-   */
-  private outputDebugResults(context: MentsuAnalysisContext): void {
-    console.log(`\n=== バックトラッキング結果 ===`);
-    console.log(`最小シャンテン数: ${context.minShanten}`);
-    console.log(`最適パターン数: ${context.optimalCompositions.length} (重複除去済み)`);
-    
-    if (context.optimalCompositions.length > 0) {
-      console.log(`\n=== 最適パターン詳細 ===`);
-      context.optimalCompositions.slice(0, 3).forEach((state, index) => {
-        console.log(`\n--- パターン ${index + 1} ---`);
-        console.log(`面子数: ${state.mentsuCount}, 対子数: ${state.toitsuCount}, 搭子数: ${state.taatsuCount}`);
-        
-        // 面子の表示
-        const mentsu = state.components.filter(c => c.isCompleteMentsu());
-        if (mentsu.length > 0) {
-          console.log(`面子: ${mentsu.map(c => c.toString()).join(' ')}`);
-        }
-        
-        // 雀頭（対子）の表示
-        const pairs = state.components.filter(c => c.type === ComponentType.PAIR);
-        if (pairs.length > 0) {
-          console.log(`対子: ${pairs.map(c => c.toString()).join(' ')}`);
-        }
-        
-        // 搭子の表示
-        const taatsu = state.components.filter(c => c.type === ComponentType.TAATSU);
-        if (taatsu.length > 0) {
-          console.log(`搭子: ${taatsu.map(c => c.toString()).join(' ')}`);
-        }
-        
-        // 孤立牌の表示
-        const isolated = state.components.filter(c => c.type === ComponentType.ISOLATED);
-        if (isolated.length > 0) {
-          console.log(`孤立牌: ${isolated.map(c => c.toString()).join(' ')}`);
-        }
-      });
-      
-      if (context.optimalCompositions.length > 3) {
-        console.log(`\n... 他 ${context.optimalCompositions.length - 3} パターン`);
-      }
-    }
-    
-    console.log(`=== デバッグ終了 ===\n`);
-  }
-
 
   /**
    * 七対子のシャンテン数を計算
