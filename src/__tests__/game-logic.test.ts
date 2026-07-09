@@ -78,8 +78,8 @@ describe('findRiichiDiscardOptions（リーチ宣言可能打牌）', () => {
     expect(options).toEqual([13]);
   });
 
-  test('副露があればリーチ不可', () => {
-    const melds = [Component.create(ComponentType.TRIPLET, [0, 0, 0])];
+  test('明副露があればリーチ不可（暗槓は可なので明で判定）', () => {
+    const melds = [Component.create(ComponentType.TRIPLET, [0, 0, 0], false)];
     expect(findRiichiDiscardOptions(tenpai13, new Tile('9m'), melds, 50)).toEqual([]);
   });
 

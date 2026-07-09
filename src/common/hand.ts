@@ -66,11 +66,14 @@ export class Hand {
   }
 
   public isOpenHand(): boolean {
-    return this.openMelds.length > 0;
+    return !this.isMenzen();
   }
 
+  /**
+   * 門前かどうか（暗槓は門前を崩さない）
+   */
   public isMenzen(): boolean {
-    return this.openMelds.length === 0;
+    return this.openMelds.every(meld => meld.isConcealed);
   }
 
   /**

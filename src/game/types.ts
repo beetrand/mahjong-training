@@ -43,7 +43,14 @@ export interface PendingCall {
   from: number;                // 捨てた相手のindex (0-2)
   ron: ScoringResult | null;   // ロン可能なら点数計算結果
   canPon: boolean;
+  canKan: boolean;             // 大明槓可能か
   chiOptions: [Tile, Tile][];  // チーに使う手牌2枚の組み合わせ
+}
+
+/** プレイヤーの手番中に可能なカン */
+export interface KanOptions {
+  ankan: Tile[];    // 暗槓できる牌種の代表牌
+  kakan: number[];  // 加槓できる副露のindex（melds内）
 }
 
 export interface GameResult {
@@ -57,8 +64,11 @@ export interface GameResult {
 export interface RoundState {
   id: number;                  // 局の世代トークン（古い非同期進行の破棄に使う）
   wall: Tile[];
-  doraIndicators: Tile[];
-  uraDoraIndicators: Tile[];
+  doraIndicators: Tile[];      // 公開中のドラ表示牌（初期1枚、カンごとに1枚追加）
+  uraDoraIndicators: Tile[];   // 公開中と同数の裏ドラ表示牌
+  doraStock: Tile[];           // 王牌内の未公開ドラ表示牌
+  uraDoraStock: Tile[];        // 王牌内の未公開裏ドラ表示牌
+  rinshanTiles: Tile[];        // 王牌内の嶺上牌（残り）
   turn: number;                // 巡目
   phase: GamePhase;
   pendingCall: PendingCall | null;
