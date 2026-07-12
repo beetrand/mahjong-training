@@ -84,7 +84,9 @@ export class HandAnalyzer {
    * 包括的な和了分析
    */
   public analyzeWinning(hand: Hand, winningTile: Tile): WinningAnalysisResult {
-    const progress = this.analyzeHandProgress(hand);
+    // 和了分析では汎用の有効牌スキャン（34種を1枚ずつ試す重い処理）は不要。
+    // 必要なのはシャンテンと待ち種別だけなので includeEffectiveTiles=false で省く。
+    const progress = this.analyzeHandProgress(hand, false);
 
     if (!this.isWinning(hand, winningTile)) {
       return {
@@ -109,14 +111,18 @@ export class HandAnalyzer {
   /**
    * 手牌の進行状況を包括的に分析
    * シャンテン数、有効牌情報を提供
+   * @param includeEffectiveTiles 汎用の有効牌スキャン（34種を1枚ずつ試す重い処理）を行うか。
+   *   表示用の待ち牌一覧が必要なときはtrue。和了分析など不要なときはfalseで大幅に高速化する。
    */
-  public analyzeHandProgress(hand: Hand): HandProgressResult {
+  public analyzeHandProgress(hand: Hand, includeEffectiveTiles: boolean = true): HandProgressResult {
     const shantenResult = this.shantenCalculator.calculateShanten(hand);
 
-    // 有効牌を計算
-    const effectiveResult = this.effectiveTilesCalculator.calculateEffectiveTiles(hand);
+    // 有効牌を計算（不要な呼び出し元ではスキップ）
+    const effectiveTiles = includeEffectiveTiles
+      ? this.effectiveTilesCalculator.calculateEffectiveTiles(hand).tiles
+      : [];
 
-    // テンパイの場合はテンパイ専用のメソッドを呼び出す
+    // テンパイの場合はテンパイ専用のメソッドを呼び出す（待ち種別の判定に必要なので常に計算）
     let tenpaiEffectiveTiles: TenpaiEffectiveTilesResult | undefined;
     if (shantenResult.shanten === 0) {
       tenpaiEffectiveTiles = this.effectiveTilesCalculator.calculateTenpaiEffectiveTiles(hand) || undefined;
@@ -125,7 +131,7 @@ export class HandAnalyzer {
     return {
       shanten: shantenResult.shanten,
       handType: shantenResult.handType,
-      effectiveTiles: effectiveResult.tiles,
+      effectiveTiles,
       mentsuCompositions: shantenResult.optimalStates,
       tenpaiEffectiveTiles,
 
