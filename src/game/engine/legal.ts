@@ -5,10 +5,9 @@
 // フリテン等のルール追加はここに条件を足すだけで全員に効く。
 
 import { Tile } from '../../common/tile';
-import { Hand } from '../../common/hand';
 import { canPon, findChiOptions } from '../logic/calls';
 import { canDaiminkan, findAnkanOptions, findKakanOptions } from '../logic/kan';
-import { shantenCalculator } from '../logic/engines';
+import { findRiichiDiscardOptions } from '../logic/riichi';
 import { tryScoreSeat } from './scoring';
 import type { EngineState, GameAction } from './types';
 
@@ -33,22 +32,21 @@ function distinctDiscards(tiles: readonly Tile[], drawnTile: Tile | null): Tile[
   return out;
 }
 
-/** リーチ宣言できる打牌（捨てた後13枚がテンパイになる牌） */
+/** リーチ宣言できる打牌（捨てた後13枚がテンパイになる牌）。判定はlogic/riichi.tsを共用 */
 function riichiOptions(state: EngineState, seatIndex: number): Tile[] {
   const seat = state.seats[seatIndex];
-  if (seat.riichi.declared || !seat.drawnTile || state.wall.length === 0) return [];
-  if (!seat.melds.every(m => m.isConcealed)) return [];
+  if (seat.riichi.declared || !seat.drawnTile) return [];
 
+  const indices = findRiichiDiscardOptions(seat.tiles, seat.drawnTile, seat.melds, state.wall.length);
   const full = [...seat.tiles, seat.drawnTile];
   const seen = new Set<string>();
   const out: Tile[] = [];
-  for (let i = 0; i < full.length; i++) {
-    const key = full[i].toString();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const remaining = full.filter((_, j) => j !== i);
-    if (shantenCalculator.calculateShanten(new Hand(remaining, [...seat.melds])).shanten === 0) {
-      out.push(full[i]);
+  for (const i of indices) {
+    const tile = full[i];
+    const key = tile.toString();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(tile);
     }
   }
   return out;

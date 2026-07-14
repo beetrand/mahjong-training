@@ -4,17 +4,8 @@ import { Tile } from '../common/tile';
 import { Component, ComponentType } from '../common/component';
 import { canPon, findChiOptions } from '../game/logic/calls';
 import { findRiichiDiscardOptions } from '../game/logic/riichi';
-import { analyzeHand, tryScore } from '../game/logic/score';
+import { analyzeHand } from '../game/logic/score';
 import { createTilesFromString } from '../common/test-helpers';
-import type { RiichiState } from '../game/types';
-
-const noRiichi: RiichiState = {
-  declared: false,
-  isDouble: false,
-  ippatsuActive: false,
-  declaring: false,
-  discardOptions: []
-};
 
 describe('canPon（ポン成立判定）', () => {
   test('同種2枚あればポン可能', () => {
@@ -110,50 +101,4 @@ describe('analyzeHand（手牌分析）', () => {
   });
 });
 
-describe('tryScore（和了判定＋点数計算）', () => {
-  const baseArgs = {
-    melds: [],
-    riichi: noRiichi,
-    wallCount: 50,
-    turn: 5,
-    playerDiscardCount: 4,
-    doraIndicators: [new Tile('3z')],
-    uraDoraIndicators: [new Tile('4z')]
-  };
-
-  test('タンヤオのツモ和了で点数が付く', () => {
-    const tiles = createTilesFromString('2m 3m 4m 3p 4p 5p 6p 7p 8p 3s 4s 6s 6s');
-    const result = tryScore({
-      ...baseArgs,
-      tiles,
-      winningTile: new Tile('5s'),
-      isTsumo: true
-    });
-    expect(result).not.toBeNull();
-    expect(result!.getFinalScore()).toBeGreaterThan(0);
-  });
-
-  test('和了形でなければnull', () => {
-    const tiles = createTilesFromString('1m 4m 7m 2p 5p 8p 3s 6s 9s 1z 2z 3z 4z');
-    const result = tryScore({
-      ...baseArgs,
-      tiles,
-      winningTile: new Tile('1m'),
-      isTsumo: true
-    });
-    expect(result).toBeNull();
-  });
-
-  test('役なしロンはnull', () => {
-    // 2z（南）は東場・東家では役牌にならない
-    // シャンポンロンは明刻扱いなので、リーチなしでは役が付かない形
-    const tiles = createTilesFromString('2m 3m 4m 5p 6p 7p 7s 8s 9s 9m 9m 2z 2z');
-    const result = tryScore({
-      ...baseArgs,
-      tiles,
-      winningTile: new Tile('2z'),
-      isTsumo: false
-    });
-    expect(result).toBeNull();
-  });
-});
+// 和了判定＋点数計算のテストはエンジン側（engine.test.ts / engine-scenarios.test.ts）に移行した
