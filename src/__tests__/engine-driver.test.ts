@@ -6,8 +6,10 @@ import { RandomPolicy } from '../game/engine/policy';
 import type { EngineState, GameAction } from '../game/engine/types';
 import { Tile } from '../common/tile';
 
+// JUNKは全13種バラバラ・同スート内の間隔3。これにより
+// ロン（テンパイ不可）・ポン（同種2枚なし）・チー（隣接2枚を持ち得ない）が
+// 構造的に発生せず、相手がランダム打牌でもクレームチャンスが起きない
 const JUNK = '1m 4m 7m 2p 5p 8p 3s 6s 9s 1z 2z 3z 4z'.split(' ');
-const TENPAI_69S = '2m 3m 4m 5p 6p 7p 2s 3s 4s 6s 6s 7s 8s'.split(' ');
 // 同種4枚制限に触れないよう、山は多様な牌で作る
 const VARIED_WALL_20 = '1m 2m 3m 4m 5m 6m 7m 8m 9m 1p 2p 3p 4p 5p 6p 7p 8p 9p 1s 2s'.split(' ');
 const VARIED_WALL_10 = '5z 6z 7z 5m 6m 2p 3p 7s 8s 5s'.split(' ');
@@ -34,8 +36,10 @@ describe('GameDriver', () => {
   });
 
   test('人間席の手番で停止し、dispatchで再開する', async () => {
+    // 全席JUNK: クレームチャンスによる停止が発生しないため、
+    // 「停止＝人間の手番」だけを決定的に検証できる
     const initial = createInitialState({
-      hands: [TENPAI_69S, JUNK, JUNK, JUNK],
+      hands: [JUNK, JUNK, JUNK, JUNK],
       wall: VARIED_WALL_10
     });
     let last: EngineState = initial;
