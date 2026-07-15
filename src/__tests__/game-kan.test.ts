@@ -5,17 +5,9 @@ import { Component, ComponentType } from '../common/component';
 import { Hand } from '../common/hand';
 import { findAnkanOptions, findKakanOptions, canDaiminkan } from '../game/logic/kan';
 import { findRiichiDiscardOptions } from '../game/logic/riichi';
-import { tryScore } from '../game/logic/score';
+import { createInitialState } from '../game/engine/setup';
+import { tryScoreSeat } from '../game/engine/scoring';
 import { createTilesFromString } from '../common/test-helpers';
-import type { RiichiState } from '../game/types';
-
-const noRiichi: RiichiState = {
-  declared: false,
-  isDouble: false,
-  ippatsuActive: false,
-  declaring: false,
-  discardOptions: []
-};
 
 const ponMeld = (tileStr: string) =>
   new Component(
@@ -136,49 +128,39 @@ describe('暗槓と門前の関係', () => {
   });
 });
 
-describe('嶺上開花の点数計算', () => {
-  const baseArgs = {
-    riichi: noRiichi,
-    wallCount: 50,
-    turn: 5,
-    playerDiscardCount: 4,
-    doraIndicators: [new Tile('3z')],
-    uraDoraIndicators: [new Tile('4z')]
-  };
+describe('嶺上開花の点数計算（エンジンのtryScoreSeat）', () => {
+  // 席0に指定の手牌・副露を持たせたエンジン状態を作る
+  function stateWithSeat0(tilesStr: string, melds: Component[]) {
+    const s = createInitialState({
+      hands: [tilesStr.split(' '), [], [], []],
+      wall: ['1z', '1z'],
+      doraIndicators: ['3z'],
+      uraDoraIndicators: ['4z']
+    });
+    s.seats[0].melds = melds;
+    s.seats[0].discards = [new Tile('1m')];  // 打牌済み（天和判定を回避）
+    s.anyCallMade = true;                     // カン済みの状況
+    return s;
+  }
 
   test('暗槓後の嶺上ツモで嶺上開花＋門前ツモが付く', () => {
-    // 暗槓2z + 手牌: 234m 456p 55s 66s、嶺上ツモ6s
-    const tiles = createTilesFromString('2m 3m 4m 4p 5p 6p 5s 5s 6s 6s');
-    const result = tryScore({
-      ...baseArgs,
-      tiles,
-      melds: [ankanMeld('2z')],
-      winningTile: new Tile('6s'),
-      isTsumo: true,
-      isRinshan: true
-    });
+    const state = stateWithSeat0('2m 3m 4m 4p 5p 6p 5s 5s 6s 6s', [ankanMeld('2z')]);
+    const result = tryScoreSeat(state, 0, new Tile('6s'), { isTsumo: true, isRinshan: true });
     expect(result).not.toBeNull();
     const names = result!.yakuResults.filter(y => !y.isSuppressed).map(y => y.name);
     expect(names).toContain('嶺上開花');
     expect(names).toContain('ツモ');  // 暗槓は門前を崩さない
   });
 
-  test('明槓（ポン由来の加槓相当）後の嶺上ツモは門前ツモが付かない', () => {
+  test('明槓（加槓相当）後の嶺上ツモは門前ツモが付かない', () => {
     const openQuad = new Component(
       [new Tile('2z'), new Tile('2z'), new Tile('2z'), new Tile('2z')],
       ComponentType.QUAD,
       false,
       { from: 'toimen', calledTile: new Tile('2z') }
     );
-    const tiles = createTilesFromString('2m 3m 4m 4p 5p 6p 5s 5s 6s 6s');
-    const result = tryScore({
-      ...baseArgs,
-      tiles,
-      melds: [openQuad],
-      winningTile: new Tile('6s'),
-      isTsumo: true,
-      isRinshan: true
-    });
+    const state = stateWithSeat0('2m 3m 4m 4p 5p 6p 5s 5s 6s 6s', [openQuad]);
+    const result = tryScoreSeat(state, 0, new Tile('6s'), { isTsumo: true, isRinshan: true });
     expect(result).not.toBeNull();
     const names = result!.yakuResults.filter(y => !y.isSuppressed).map(y => y.name);
     expect(names).toContain('嶺上開花');

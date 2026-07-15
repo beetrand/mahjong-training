@@ -1,603 +1,316 @@
-// ゲーム状態のZustandストア
+// ゲームストア: エンジンとUIの間の薄いアダプタ
 //
-// 状態を変更できるのはここのアクションだけ。判定・計算はlogic/の純関数に委譲する。
-// UIはセレクタで必要な部分だけを購読する（例: useGameStore(s => s.player.tiles)）。
-//
-// 非同期の相手ターン進行は局IDトークン（round.id）で世代管理し、
-// 局が変わったら古い進行ループは静かに破棄される。
+// ゲームの真実は engine/（純粋な状態機械）にある。ここがやるのは:
+// - GameDriverで局を駆動する（席0=人間、席1-3=RandomPolicy）
+// - エンジン状態を人間視点のビュー（player/opponents/round）に写す
+// - UIのボタン操作をGameActionに変換してdispatchする
+// ゲームルールの判断はここには無い（合法手はengine/legal.tsが唯一の出所）。
 
 import { create } from 'zustand';
 import { Tile } from '../common/tile';
-import { Component, ComponentType } from '../common/component';
-import type { MeldFrom } from '../common/types';
-import { createDeal } from './logic/deal';
-import { canPon, findChiOptions } from './logic/calls';
-import { canDaiminkan, findAnkanOptions, findKakanOptions } from './logic/kan';
-import { findRiichiDiscardOptions } from './logic/riichi';
-import { analyzeHand, tryScore } from './logic/score';
+import { availableActions } from './engine/legal';
+import { GameDriver } from './engine/driver';
+import { RandomPolicy } from './engine/policy';
+import { createInitialState } from './engine/setup';
+import type { EngineState, GameAction } from './engine/types';
+import { analyzeHand } from './logic/score';
 import type {
-  GameResult,
+  GamePhase,
+  GameResultView,
   HandAnalysis,
   KanOptions,
-  OpponentState,
-  PendingCall,
-  PlayerState,
-  RiichiState,
-  RoundState,
+  OpponentView,
+  PendingCallView,
+  PlayerView,
+  RoundView,
   SessionState
 } from './types';
 
-// 相手index → 鳴きの方向（プレイヤーは東家: 相手1=下家, 相手2=対面, 相手3=上家）
-const MELD_FROM: MeldFrom[] = ['shimocha', 'toimen', 'kamicha'];
-
-const DELAY_MS = 350;
-const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-
-const initialRiichi = (): RiichiState => ({
-  declared: false,
-  isDouble: false,
-  ippatsuActive: false,
-  declaring: false,
-  discardOptions: []
-});
-
-const noKanOptions = (): KanOptions => ({ ankan: [], kakan: [] });
+const HUMAN = 0;
 
 interface GameStore {
-  player: PlayerState;
-  opponents: OpponentState[];
-  round: RoundState;
+  player: PlayerView;
+  opponents: OpponentView[];
+  round: RoundView;
   session: SessionState;
   analysis: HandAnalysis;
-  kanOptions: KanOptions;   // 手番中に可能なカン（暗槓・加槓）
+  kanOptions: KanOptions;
 
-  /** 次の局を開始する（初回配牌も含む） */
   startNewRound(): void;
-  /** 打牌する。index 0-12: 手牌、13: ツモ切り */
-  discard(index: number): Promise<void>;
+  /** 打牌する。index 0-12: 手牌、13: ツモ切り。リーチ宣言モード中はリーチ打牌になる */
+  discard(index: number): void;
   startRiichiDeclaration(): void;
   cancelRiichiDeclaration(): void;
   declareTsumo(): void;
   declareRon(): void;
-  callPon(): Promise<void>;
-  callChi(optionIndex: number): Promise<void>;
-  /** 暗槓する（kanOptions.ankanのindex指定） */
+  callPon(): void;
+  callChi(optionIndex: number): void;
   callAnkan(optionIndex: number): void;
-  /** 加槓する（kanOptions.kakanのindex指定） */
   callKakan(optionIndex: number): void;
-  /** 大明槓する（相手の捨て牌に対して） */
   callDaiminkan(): void;
-  skipCall(): Promise<void>;
+  skipCall(): void;
 }
 
-export const useGameStore = create<GameStore>((set, get) => {
+/** エンジン状態＋UI補助状態 → 人間視点のビュー一式 */
+function buildViews(
+  engine: EngineState,
+  legal: GameAction[],
+  riichiDeclaring: boolean
+): Pick<GameStore, 'player' | 'opponents' | 'round' | 'kanOptions'> {
+  const seat = engine.seats[HUMAN];
+  const phase = engine.phase;
 
-  // ==== 内部ヘルパー（状態遷移の実装） ====
+  // フェーズの写像
+  let uiPhase: GamePhase;
+  if (phase.type === 'finished') uiPhase = 'finished';
+  else if (phase.type === 'action' && phase.seat === HUMAN) uiPhase = 'playerTurn';
+  else if (phase.type === 'reaction' && phase.pending.includes(HUMAN)) uiPhase = 'callChance';
+  else uiPhase = 'opponentsTurn';
 
-  function finishWin(result: GameResult): void {
-    set(s => ({
-      session: {
-        ...s.session,
-        totalPoints: s.session.totalPoints + (result.scoring?.getFinalScore() ?? 0)
-      },
-      round: { ...s.round, phase: 'finished', result }
-    }));
-  }
-
-  function finishRyuukyoku(): void {
-    set(s => ({
-      round: {
-        ...s.round,
-        phase: 'finished',
-        result: { type: 'ryuukyoku', isPlayerTenpai: s.analysis.shanten === 0 }
-      }
-    }));
-  }
-
-  /** プレイヤーのツモ。ツモ和了判定とリーチ候補計算もここで行う */
-  function playerDraw(): void {
-    const { round, player } = get();
-    const wall = [...round.wall];
-    const tile = wall.pop();
-    if (!tile) {
-      finishRyuukyoku();
-      return;
+  // リーチ宣言可能な打牌 → index（0-12は手牌、13はツモ切り）
+  const full = [...seat.tiles, ...(seat.drawnTile ? [seat.drawnTile] : [])];
+  const riichiTiles = new Set(
+    legal.filter(a => a.type === 'riichi').map(a => (a as { tile: Tile }).tile.toString())
+  );
+  const discardOptions: number[] = [];
+  full.forEach((tile, i) => {
+    if (riichiTiles.has(tile.toString())) {
+      discardOptions.push(i === seat.tiles.length ? 13 : i);
     }
-    const turn = round.turn + 1;
+  });
 
-    // ツモ和了できるか（役があるかまで確認）
-    const pendingTsumo = tryScore({
-      tiles: player.tiles,
-      melds: player.melds,
-      riichi: player.riichi,
-      winningTile: tile,
-      isTsumo: true,
-      wallCount: wall.length,
-      turn,
-      playerDiscardCount: player.discards.length,
-      doraIndicators: round.doraIndicators,
-      uraDoraIndicators: round.uraDoraIndicators
-    });
-
-    // リーチ宣言可能な捨て牌を計算（リーチ中・明副露ありは対象外）
-    const discardOptions = player.riichi.declared
-      ? []
-      : findRiichiDiscardOptions(player.tiles, tile, player.melds, wall.length);
-
-    set(s => ({
-      player: {
-        ...s.player,
-        drawnTile: tile,
-        riichi: { ...s.player.riichi, discardOptions }
-      },
-      round: { ...s.round, wall, turn, phase: 'playerTurn', pendingTsumo },
-      kanOptions: buildKanOptions(player.tiles, tile, player.melds, wall.length)
-    }));
-
-    // リーチ中はツモ和了できなければ自動ツモ切り
-    if (get().player.riichi.declared && !pendingTsumo) {
-      void get().discard(13);
-    }
-  }
-
-  /** カン可能か（リーチ中不可・山と王牌の残りが必要）を判定して候補を作る */
-  function buildKanOptions(
-    tiles: Tile[],
-    drawnTile: Tile,
-    melds: Component[],
-    wallCount: number
-  ): KanOptions {
-    const s = get();
-    const kanAvailable = !s.player.riichi.declared &&
-                         wallCount > 0 &&
-                         s.round.rinshanTiles.length > 0 &&
-                         s.round.doraStock.length > 0;
-    if (!kanAvailable) return noKanOptions();
-    return {
-      ankan: findAnkanOptions(tiles, drawnTile),
-      kakan: findKakanOptions(tiles, drawnTile, melds)
+  // 鳴き応答のビュー
+  let pendingCall: PendingCallView | null = null;
+  if (phase.type === 'reaction' && phase.pending.includes(HUMAN)) {
+    const chiOptions = legal
+      .filter(a => a.type === 'chi')
+      .map(a => (a as Extract<GameAction, { type: 'chi' }>).tiles);
+    pendingCall = {
+      tile: phase.tile,
+      from: phase.from - 1,   // 相手index (0-2)
+      ron: legal.some(a => a.type === 'ron'),
+      canPon: legal.some(a => a.type === 'pon'),
+      canKan: legal.some(a => a.type === 'daiminkan'),
+      chiOptions
     };
   }
 
-  /**
-   * カンの共通後処理: カンドラ公開 → 嶺上ツモ → 嶺上開花判定
-   * tiles/meldsはカン成立後の手牌・副露
-   */
-  function performKan(tiles: Tile[], melds: Component[]): void {
-    const s = get();
-    const doraStock = [...s.round.doraStock];
-    const uraDoraStock = [...s.round.uraDoraStock];
-    const rinshanTiles = [...s.round.rinshanTiles];
-    const doraIndicators = [...s.round.doraIndicators, doraStock.shift()!];
-    const uraDoraIndicators = [...s.round.uraDoraIndicators, uraDoraStock.shift()!];
-    const rinshanTile = rinshanTiles.shift()!;
-
-    // 嶺上牌でのツモ和了チェック（新しいカンドラ込みで計算）
-    const pendingTsumo = tryScore({
-      tiles,
-      melds,
-      riichi: s.player.riichi,
-      winningTile: rinshanTile,
-      isTsumo: true,
-      wallCount: s.round.wall.length,
-      turn: s.round.turn,
-      playerDiscardCount: s.player.discards.length,
-      doraIndicators,
-      uraDoraIndicators,
-      isRinshan: true
-    });
-
-    // 暗槓のみなら門前が保たれるのでリーチ宣言候補も計算し直す
-    const discardOptions = s.player.riichi.declared
-      ? []
-      : findRiichiDiscardOptions(tiles, rinshanTile, melds, s.round.wall.length);
-
-    // 連続カン（嶺上牌でさらにカン）の候補
-    const kanAvailable = s.round.wall.length > 0 &&
-                         rinshanTiles.length > 0 &&
-                         doraStock.length > 0;
-    const kanOptions = kanAvailable
-      ? { ankan: findAnkanOptions(tiles, rinshanTile), kakan: findKakanOptions(tiles, rinshanTile, melds) }
-      : noKanOptions();
-
-    set(st => ({
-      player: {
-        ...st.player,
-        tiles,
-        melds,
-        drawnTile: rinshanTile,
-        riichi: { ...st.player.riichi, ippatsuActive: false, discardOptions }, // カンで一発は消える
-        mustDiscardAfterCall: false
-      },
-      round: {
-        ...st.round,
-        doraIndicators,
-        uraDoraIndicators,
-        doraStock,
-        uraDoraStock,
-        rinshanTiles,
-        phase: 'playerTurn',
-        pendingCall: null,
-        pendingTsumo
-      },
-      analysis: analyzeHand(tiles, melds),
-      kanOptions
-    }));
-  }
-
-  /** 相手の捨て牌に対するロン・ポン・チーの可否を調べる */
-  function checkCalls(tile: Tile, from: number): PendingCall | null {
-    const { player, round } = get();
-
-    const ron = tryScore({
-      tiles: player.tiles,
-      melds: player.melds,
-      riichi: player.riichi,
-      winningTile: tile,
-      isTsumo: false,
-      wallCount: round.wall.length,
-      turn: round.turn,
-      playerDiscardCount: player.discards.length,
-      doraIndicators: round.doraIndicators,
-      uraDoraIndicators: round.uraDoraIndicators
-    });
-
-    // リーチ中・山切れ間際は鳴けない
-    const canCall = !player.riichi.declared && round.wall.length > 0;
-    const pon = canCall && canPon(player.tiles, tile);
-    // 大明槓は嶺上牌・カンドラの残りも必要
-    const kan = canCall &&
-                round.rinshanTiles.length > 0 &&
-                round.doraStock.length > 0 &&
-                canDaiminkan(player.tiles, tile);
-    // チーは上家（相手3 = index 2）からのみ
-    const chiOptions = canCall && from === 2 ? findChiOptions(player.tiles, tile) : [];
-
-    if (!ron && !pon && !kan && chiOptions.length === 0) {
-      return null;
+  // 結果のビュー
+  let result: GameResultView | null = null;
+  const er = engine.result;
+  if (er) {
+    if (er.type === 'ryuukyoku') {
+      result = { type: 'ryuukyoku', isPlayerTenpai: er.tenpaiSeats.includes(HUMAN) };
+    } else if (er.type === 'tsumo') {
+      result = { type: 'tsumo', scoring: er.scoring, winningTile: er.winningTile };
+    } else {
+      result = {
+        type: 'ron',
+        scoring: er.scoring,
+        winningTile: er.winningTile,
+        fromOpponent: er.from - 1
+      };
     }
-    return { tile, from, ron, canPon: pon, canKan: kan, chiOptions };
   }
-
-  /** 相手たちのツモ→ランダム打牌を進める（1枚ずつディレイ付き） */
-  async function runOpponents(startFrom: number): Promise<void> {
-    const roundId = get().round.id;
-    set(s => ({ round: { ...s.round, phase: 'opponentsTurn' } }));
-
-    for (let i = startFrom; i < get().opponents.length; i++) {
-      await sleep(DELAY_MS);
-      const s = get();
-      if (s.round.id !== roundId || s.round.phase !== 'opponentsTurn') return; // 局が変わった等
-
-      const wall = [...s.round.wall];
-      const tile = wall.pop();
-      if (!tile) {
-        set(st => ({ round: { ...st.round, wall } }));
-        finishRyuukyoku();
-        return;
-      }
-
-      const hand = [...s.opponents[i].hand, tile];
-      const discardIndex = Math.floor(Math.random() * hand.length);
-      const discarded = hand.splice(discardIndex, 1)[0];
-      set(st => ({
-        opponents: st.opponents.map((o, j) =>
-          j === i ? { hand, discards: [...o.discards, discarded] } : o
-        ),
-        round: { ...st.round, wall }
-      }));
-
-      // ロン・ポン・チーのチェック
-      const call = checkCalls(discarded, i);
-      if (call) {
-        set(st => ({ round: { ...st.round, phase: 'callChance', pendingCall: call } }));
-        return;
-      }
-    }
-
-    await sleep(DELAY_MS);
-    const s = get();
-    if (s.round.id !== roundId || s.round.phase !== 'opponentsTurn') return;
-    playerDraw();
-  }
-
-  /** 鳴きの共通後処理: 手牌・副露を確定し打牌待ちに移行 */
-  function completeCall(tiles: Tile[], melds: Component[]): void {
-    set(s => ({
-      player: {
-        ...s.player,
-        tiles,
-        melds,
-        riichi: { ...s.player.riichi, ippatsuActive: false, discardOptions: [] }, // 鳴きが入ると一発は消える
-        mustDiscardAfterCall: true
-      },
-      round: { ...s.round, pendingCall: null, pendingTsumo: null, phase: 'playerTurn' },
-      analysis: analyzeHand(tiles, melds),
-      kanOptions: noKanOptions()  // ツモ牌がないのでカン不可
-    }));
-  }
-
-  // ==== 公開アクション ====
 
   return {
     player: {
-      tiles: [],
-      melds: [],
-      drawnTile: null,
-      discards: [],
-      riichi: initialRiichi(),
-      mustDiscardAfterCall: false
+      tiles: seat.tiles,
+      melds: seat.melds,
+      drawnTile: seat.drawnTile,
+      discards: seat.discards,
+      riichi: {
+        declared: seat.riichi.declared,
+        isDouble: seat.riichi.isDouble,
+        declaring: riichiDeclaring,
+        discardOptions
+      },
+      mustDiscardAfterCall:
+        phase.type === 'action' && phase.seat === HUMAN && seat.drawnTile === null
     },
-    opponents: [],
+    opponents: engine.seats.slice(1).map(s => ({ hand: s.tiles, discards: s.discards })),
     round: {
-      id: 0,
-      wall: [],
-      doraIndicators: [],
-      uraDoraIndicators: [],
-      doraStock: [],
-      uraDoraStock: [],
-      rinshanTiles: [],
-      turn: 0,
-      phase: 'finished',
-      pendingCall: null,
-      pendingTsumo: null,
-      result: null
+      wall: engine.wall,
+      doraIndicators: engine.doraIndicators,
+      uraDoraIndicators: engine.uraDoraIndicators,
+      turn: Math.ceil(engine.drawCount / 4),
+      phase: uiPhase,
+      pendingTsumo: legal.some(a => a.type === 'tsumo'),
+      pendingCall,
+      result
     },
+    kanOptions: {
+      ankan: legal
+        .filter(a => a.type === 'ankan')
+        .map(a => (a as Extract<GameAction, { type: 'ankan' }>).tile),
+      kakan: legal
+        .filter(a => a.type === 'kakan')
+        .map(a => (a as Extract<GameAction, { type: 'kakan' }>).meldIndex)
+    }
+  };
+}
+
+export const useGameStore = create<GameStore>((set, get) => {
+  let driver: GameDriver | null = null;
+  let riichiDeclaring = false;
+  let analysisKey = '';
+  let analysis: HandAnalysis = { shanten: 8, waitingTiles: [] };
+  let lastResultCounted = false;
+
+  /** エンジン状態が変わるたびに呼ばれ、ビューを作り直す */
+  function sync(engine: EngineState): void {
+    const seat = engine.seats[HUMAN];
+
+    // 手牌が変わったときだけ分析を再計算
+    const key = seat.tiles.map(t => t.toString()).join(',') + '|' + seat.melds.length;
+    if (key !== analysisKey) {
+      analysisKey = key;
+      analysis = analyzeHand(seat.tiles, seat.melds);
+    }
+
+    // 終局時: 自分の和了なら累計点に加算（1回だけ）
+    if (engine.result && !lastResultCounted) {
+      lastResultCounted = true;
+      const r = engine.result;
+      if ((r.type === 'tsumo' || r.type === 'ron') && r.seat === HUMAN) {
+        set(s => ({
+          session: { ...s.session, totalPoints: s.session.totalPoints + r.scoring.getFinalScore() }
+        }));
+      }
+    }
+
+    const legal = availableActions(engine, HUMAN);
+    set({ ...buildViews(engine, legal, riichiDeclaring), analysis });
+
+    // リーチ中はツモ和了できない限り自動でツモ切りする（UIは手出しを無効化しているため）
+    if (engine.phase.type === 'action' && engine.phase.seat === HUMAN &&
+        seat.riichi.declared && seat.drawnTile &&
+        !legal.some(a => a.type === 'tsumo')) {
+      const tile = seat.drawnTile;
+      queueMicrotask(() => {
+        if (driver && driver.state === engine) {  // 状態が進んでいなければ
+          dispatch({ type: 'discard', seat: HUMAN, tile });
+        }
+      });
+    }
+  }
+
+  /** 人間のアクションを送る（合法でなければ無視） */
+  function dispatch(action: GameAction): void {
+    if (!driver) return;
+    try {
+      void driver.dispatch(action);
+    } catch {
+      // 不正な操作は無視（ボタン連打等）
+    }
+  }
+
+  function currentLegal(): GameAction[] {
+    return driver ? availableActions(driver.state, HUMAN) : [];
+  }
+
+  const empty = buildViews(
+    createInitialState({ wall: [], hands: [[], [], [], []] }),
+    [],
+    false
+  );
+
+  return {
+    ...empty,
     session: { roundNumber: 0, totalPoints: 0 },
-    analysis: { shanten: 8, waitingTiles: [] },
-    kanOptions: noKanOptions(),
+    analysis,
+    kanOptions: { ankan: [], kakan: [] },
 
     startNewRound(): void {
-      const deal = createDeal();
-      set(s => ({
-        player: {
-          tiles: deal.playerTiles,
-          melds: [],
-          drawnTile: null,
-          discards: [],
-          riichi: initialRiichi(),
-          mustDiscardAfterCall: false
-        },
-        opponents: deal.opponents,
-        round: {
-          id: s.round.id + 1,
-          wall: deal.wall,
-          doraIndicators: deal.doraIndicators,
-          uraDoraIndicators: deal.uraDoraIndicators,
-          doraStock: deal.doraStock,
-          uraDoraStock: deal.uraDoraStock,
-          rinshanTiles: deal.rinshanTiles,
-          turn: 0,
-          phase: 'playerTurn',
-          pendingCall: null,
-          pendingTsumo: null,
-          result: null
-        },
-        session: { ...s.session, roundNumber: s.session.roundNumber + 1 },
-        analysis: analyzeHand(deal.playerTiles, []),
-        kanOptions: noKanOptions()
-      }));
-      playerDraw();
+      driver?.stop();
+      riichiDeclaring = false;
+      analysisKey = '';
+      lastResultCounted = false;
+      const initial = createInitialState();  // 実戦: シャッフル配牌
+      driver = new GameDriver(
+        initial,
+        [null, new RandomPolicy(), new RandomPolicy(), new RandomPolicy()],
+        sync
+      );
+      set(s => ({ session: { ...s.session, roundNumber: s.session.roundNumber + 1 } }));
+      sync(initial);
+      void driver.run();
     },
 
-    async discard(index: number): Promise<void> {
-      const { player, round } = get();
-      if (round.phase !== 'playerTurn') return;
-      if (player.riichi.declaring && !player.riichi.discardOptions.includes(index)) return;
+    discard(index: number): void {
+      const { player } = get();
+      const tile = index === 13 ? player.drawnTile : player.tiles[index];
+      if (!tile) return;
 
-      let discarded: Tile;
-      const tiles = [...player.tiles];
-      let riichi: RiichiState;
-      let mustDiscardAfterCall = player.mustDiscardAfterCall;
-
-      if (player.drawnTile) {
-        if (index === 13) {
-          discarded = player.drawnTile;
-        } else {
-          if (index < 0 || index >= tiles.length) return;
-          discarded = tiles[index];
-          tiles.splice(index, 1);
-          tiles.push(player.drawnTile);
-          tiles.sort(Tile.compare);
-        }
-
-        // リーチ関連の状態更新
-        if (player.riichi.declaring) {
-          riichi = {
-            declared: true,
-            isDouble: player.discards.length === 0, // 第1打なら
-            ippatsuActive: true,
-            declaring: false,
-            discardOptions: []
-          };
-        } else if (player.riichi.declared) {
-          // リーチ宣言打の次の打牌で一発消滅
-          riichi = { ...player.riichi, ippatsuActive: false, discardOptions: [] };
-        } else {
-          riichi = { ...player.riichi, discardOptions: [] };
-        }
-      } else if (mustDiscardAfterCall) {
-        // 鳴いた直後の打牌
-        if (index < 0 || index >= tiles.length) return;
-        discarded = tiles.splice(index, 1)[0];
-        mustDiscardAfterCall = false;
-        riichi = player.riichi;
-      } else {
+      if (riichiDeclaring) {
+        if (!player.riichi.discardOptions.includes(index)) return;
+        riichiDeclaring = false;
+        dispatch({ type: 'riichi', seat: HUMAN, tile });
         return;
       }
-
-      set(s => ({
-        player: {
-          ...s.player,
-          tiles,
-          drawnTile: null,
-          discards: [...s.player.discards, discarded],
-          riichi,
-          mustDiscardAfterCall
-        },
-        round: { ...s.round, pendingTsumo: null },
-        analysis: analyzeHand(tiles, s.player.melds),
-        kanOptions: noKanOptions()
-      }));
-
-      await runOpponents(0);
+      dispatch({ type: 'discard', seat: HUMAN, tile });
     },
 
-    /** リーチボタン: 宣言モードに入る（捨て牌選択待ち） */
     startRiichiDeclaration(): void {
       const { player, round } = get();
       if (round.phase !== 'playerTurn' || player.riichi.declared ||
           player.riichi.discardOptions.length === 0) return;
-      set(s => ({ player: { ...s.player, riichi: { ...s.player.riichi, declaring: true } } }));
+      riichiDeclaring = true;
+      if (driver) sync(driver.state);
     },
 
     cancelRiichiDeclaration(): void {
-      set(s => ({ player: { ...s.player, riichi: { ...s.player.riichi, declaring: false } } }));
+      riichiDeclaring = false;
+      if (driver) sync(driver.state);
     },
 
-    /** ツモ和了を宣言 */
     declareTsumo(): void {
-      const { player, round } = get();
-      if (round.phase !== 'playerTurn' || !round.pendingTsumo || !player.drawnTile) return;
-      finishWin({
-        type: 'tsumo',
-        scoring: round.pendingTsumo,
-        winningTile: player.drawnTile
-      });
+      if (currentLegal().some(a => a.type === 'tsumo')) {
+        dispatch({ type: 'tsumo', seat: HUMAN });
+      }
     },
 
-    /** ロンを宣言 */
     declareRon(): void {
+      if (currentLegal().some(a => a.type === 'ron')) {
+        dispatch({ type: 'ron', seat: HUMAN });
+      }
+    },
+
+    callPon(): void {
+      if (currentLegal().some(a => a.type === 'pon')) {
+        dispatch({ type: 'pon', seat: HUMAN });
+      }
+    },
+
+    callChi(optionIndex: number): void {
       const { round } = get();
-      if (round.phase !== 'callChance' || !round.pendingCall?.ron) return;
-      finishWin({
-        type: 'ron',
-        scoring: round.pendingCall.ron,
-        winningTile: round.pendingCall.tile,
-        fromOpponent: round.pendingCall.from
-      });
+      const option = round.pendingCall?.chiOptions[optionIndex];
+      if (!option) return;
+      dispatch({ type: 'chi', seat: HUMAN, tiles: option });
     },
 
-    /** ポンする */
-    async callPon(): Promise<void> {
-      const { player, round } = get();
-      const pendingCall = round.pendingCall;
-      if (round.phase !== 'callChance' || !pendingCall?.canPon) return;
-
-      const tiles = [...player.tiles];
-      const used: Tile[] = [];
-      for (let i = tiles.length - 1; i >= 0 && used.length < 2; i--) {
-        if (tiles[i].equalsIgnoreRed(pendingCall.tile)) {
-          used.push(tiles.splice(i, 1)[0]);
-        }
-      }
-      const meld = new Component([...used, pendingCall.tile], ComponentType.TRIPLET, false, {
-        from: MELD_FROM[pendingCall.from],
-        calledTile: pendingCall.tile
-      });
-      completeCall(tiles, [...player.melds, meld]);
-    },
-
-    /** チーする */
-    async callChi(optionIndex: number): Promise<void> {
-      const { player, round } = get();
-      if (round.phase !== 'callChance') return;
-      const pendingCall = round.pendingCall;
-      const option = pendingCall?.chiOptions[optionIndex];
-      if (!pendingCall || !option) return;
-
-      const tiles = [...player.tiles];
-      const used: Tile[] = [];
-      for (const target of option) {
-        const idx = tiles.findIndex(t => t.equals(target));
-        if (idx >= 0) {
-          used.push(tiles.splice(idx, 1)[0]);
-        }
-      }
-      const meld = new Component([...used, pendingCall.tile], ComponentType.SEQUENCE, false, {
-        from: MELD_FROM[pendingCall.from],
-        calledTile: pendingCall.tile
-      });
-      completeCall(tiles, [...player.melds, meld]);
-    },
-
-    /** 暗槓する */
     callAnkan(optionIndex: number): void {
-      const { player, round, kanOptions } = get();
-      if (round.phase !== 'playerTurn' || !player.drawnTile || player.riichi.declaring) return;
-      const kind = kanOptions.ankan[optionIndex];
-      if (!kind) return;
-
-      const all = [...player.tiles, player.drawnTile];
-      const used: Tile[] = [];
-      const rest: Tile[] = [];
-      for (const tile of all) {
-        if (used.length < 4 && tile.equalsIgnoreRed(kind)) {
-          used.push(tile);
-        } else {
-          rest.push(tile);
-        }
-      }
-      if (used.length < 4) return;
-      rest.sort(Tile.compare);
-
-      const meld = new Component(used, ComponentType.QUAD, true); // 暗槓（門前維持）
-      performKan(rest, [...player.melds, meld]);
+      const tile = get().kanOptions.ankan[optionIndex];
+      if (!tile) return;
+      dispatch({ type: 'ankan', seat: HUMAN, tile });
     },
 
-    /** 加槓する（ポンの刻子に4枚目を追加） */
     callKakan(optionIndex: number): void {
-      const { player, round, kanOptions } = get();
-      if (round.phase !== 'playerTurn' || !player.drawnTile || player.riichi.declaring) return;
-      const meldIndex = kanOptions.kakan[optionIndex];
-      const target = player.melds[meldIndex];
-      if (!target) return;
-
-      const all = [...player.tiles, player.drawnTile];
-      const fourthIndex = all.findIndex(t => t.equalsIgnoreRed(target.getTileValue()));
-      if (fourthIndex === -1) return;
-      const fourth = all[fourthIndex];
-      const rest = all.filter((_, i) => i !== fourthIndex).sort(Tile.compare);
-
-      const upgraded = new Component(
-        [...target.tiles, fourth],
-        ComponentType.QUAD,
-        false,
-        target.meldInfo
-      );
-      const melds = player.melds.map((m, i) => (i === meldIndex ? upgraded : m));
-      performKan(rest, melds);
+      const meldIndex = get().kanOptions.kakan[optionIndex];
+      if (meldIndex === undefined) return;
+      dispatch({ type: 'kakan', seat: HUMAN, meldIndex });
     },
 
-    /** 大明槓する（相手の捨て牌＋手牌3枚） */
     callDaiminkan(): void {
-      const { player, round } = get();
-      const pendingCall = round.pendingCall;
-      if (round.phase !== 'callChance' || !pendingCall?.canKan) return;
-
-      const tiles = [...player.tiles];
-      const used: Tile[] = [];
-      for (let i = tiles.length - 1; i >= 0 && used.length < 3; i--) {
-        if (tiles[i].equalsIgnoreRed(pendingCall.tile)) {
-          used.push(tiles.splice(i, 1)[0]);
-        }
+      if (currentLegal().some(a => a.type === 'daiminkan')) {
+        dispatch({ type: 'daiminkan', seat: HUMAN });
       }
-      if (used.length < 3) return;
-
-      const meld = new Component([...used, pendingCall.tile], ComponentType.QUAD, false, {
-        from: MELD_FROM[pendingCall.from],
-        calledTile: pendingCall.tile
-      });
-      performKan(tiles, [...player.melds, meld]);
     },
 
-    /** ロン・ポン・チーを見送る */
-    async skipCall(): Promise<void> {
-      const { round } = get();
-      if (round.phase !== 'callChance' || !round.pendingCall) return;
-      const resumeFrom = round.pendingCall.from + 1;
-      set(s => ({ round: { ...s.round, pendingCall: null } }));
-      await runOpponents(resumeFrom);
+    skipCall(): void {
+      if (currentLegal().some(a => a.type === 'pass')) {
+        dispatch({ type: 'pass', seat: HUMAN });
+      }
     }
   };
 });
